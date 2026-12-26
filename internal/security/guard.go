@@ -91,7 +91,16 @@ func (g *Guard) Check(ip net.IP, ruleTag string) Decision {
 			return Decision{Allowed: true, Rule: r.Name, Reason: "命中允许规则「" + r.Name + "」", Geo: geoText}
 		}
 	}
-	return Decision{Allowed: true, Reason: "未命中任何规则, 默认放行"}
+
+	// 未命中时把客户端归属地带进日志, 便于排查"为什么区域规则没生效"
+	reason := "未命中 Tag「" + ruleTag + "」的任何规则, 默认放行"
+	switch {
+	case geoErr != nil:
+		reason += "（客户端归属地查询失败）"
+	case geoText != "":
+		reason += "（客户端归属地: " + geoText + "）"
+	}
+	return Decision{Allowed: true, Reason: reason}
 }
 
 // matchCIDR 判断地址是否落在规则的网段内, 并保证 IPv4/IPv6 类型一致

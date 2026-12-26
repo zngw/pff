@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -123,6 +124,8 @@ func TestGuardRegionMatch(t *testing.T) {
 	}
 	if d := g.Check(net.ParseIP("8.8.8.8"), "t"); !d.Allowed {
 		t.Fatal("美国 IP 不应命中中国浙江规则")
+	} else if !strings.Contains(d.Reason, "客户端归属地: 美国") {
+		t.Fatalf("未命中区域规则时应记录客户端归属地, reason=%q", d.Reason)
 	}
 }
 
@@ -165,6 +168,8 @@ func TestGuardRegionLookupFailure(t *testing.T) {
 
 	if d := g.Check(net.ParseIP("1.2.3.4"), "t"); !d.Allowed {
 		t.Fatal("归属地查询失败时不应阻断连接")
+	} else if !strings.Contains(d.Reason, "归属地查询失败") {
+		t.Fatalf("未命中时应说明归属地查询失败, reason=%q", d.Reason)
 	}
 }
 
