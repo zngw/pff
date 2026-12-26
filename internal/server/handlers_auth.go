@@ -65,7 +65,8 @@ func (a *App) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 			a.renderLoginError(w, "密码错误")
 			return
 		}
-		a.setStore(s) // 重建管理器, 重新开始
+		// 数据已解锁(例如会话过期后重新登录), 只创建新会话;
+		// 不重建管理器, 保持已有转发连接不中断
 	}
 	a.createSession(w)
 	http.Redirect(w, r, "/", http.StatusFound)

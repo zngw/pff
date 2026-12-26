@@ -36,13 +36,13 @@ type ConnState struct {
 
 // StatusItem 是返回给前端 JSON 的状态
 type StatusItem struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Tag     string `json:"tag"`
-	Status  string `json:"status"`
-	Err     string `json:"err"`
-	Conns   int32  `json:"conns"`
-	Attempt int    `json:"attempt"`
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Tags    []string `json:"tags,omitempty"`
+	Status  string   `json:"status"`
+	Err     string   `json:"err"`
+	Conns   int32    `json:"conns"`
+	Attempt int      `json:"attempt"`
 }
 
 // Manager 管理所有端口转发连接
@@ -88,7 +88,7 @@ func (m *Manager) AllStatus() []StatusItem {
 	defer m.mu.Unlock()
 	out := make([]StatusItem, 0, len(data.Forwards))
 	for _, f := range data.Forwards {
-		item := StatusItem{ID: f.ID, Name: f.Name, Tag: f.Tag, Status: "disconnected"}
+		item := StatusItem{ID: f.ID, Name: f.Name, Tags: f.TagList(), Status: "disconnected"}
 		if st, ok := m.states[f.ID]; ok {
 			item.Status = st.Status
 			item.Err = st.Err
@@ -100,8 +100,9 @@ func (m *Manager) AllStatus() []StatusItem {
 	return out
 }
 
-// Connect 建立一条端口转发, 等价于 ssh -N -L LocalPort:TargetAddr User@ServerAddr
-// 连接建立成功后会启动保活; 之后若被动断开会自动重连
+// Connect 建立一条端口转发:
+//   - 配置了远程服务器: 等价于 ssh -N -L LocalPort:TargetAddr User@ServerAddr, 并启动保活/自动重连
+//   - 未配置远程服务器: 本地直接转发, 直接监听本地端口并拨号到 TargetAddr
 func (m *Manager) Connect(f store.Forward) error {
 	m.mu.Lock()
 	if st, ok := m.states[f.ID]; ok && (st.Status == "connected" || st.Status == "connecting" || st.Status == "reconnecting") {
@@ -113,6 +114,42 @@ func (m *Manager) Connect(f store.Forward) error {
 	m.states[f.ID] = st
 	m.mu.Unlock()
 
+	if f.IsLocalDirect() {
+		return m.connectLocal(ctx, cancel, f, st)
+	}
+	return m.connectSSH(ctx, cancel, f, st)
+}
+
+// connectLocal 本地直接转发: 监听本地端口, 每条连接直接拨号到目标地址, 不走 SSH
+func (m *Manager) connectLocal(ctx context.Context, cancel context.CancelFunc, f store.Forward, st *ConnState) error {
+	ln, err := listenTCP(f.ListenHost(), f.LocalPort)
+	if err != nil {
+		cancel()
+		msg := "本地端口监听失败: " + err.Error()
+		m.setState(f.ID, "error", msg)
+		return errors.New(msg)
+	}
+
+	m.mu.Lock()
+	cur, ok := m.states[f.ID]
+	if !ok || cur != st {
+		m.mu.Unlock()
+		cancel()
+		_ = ln.Close()
+		return errors.New("转发已被删除或断开")
+	}
+	st.Status = "connected"
+	st.Err = ""
+	st.Attempt = 0
+	st.stop = func() { _ = ln.Close() }
+	m.mu.Unlock()
+
+	go m.runLocal(ctx, f, st, ln)
+	return nil
+}
+
+// connectSSH 建立 SSH 隧道并监听本地端口, 成功后启动保活/自动重连
+func (m *Manager) connectSSH(ctx context.Context, cancel context.CancelFunc, f store.Forward, st *ConnState) error {
 	client, ln, err := m.dialAndListen(f)
 	if err != nil {
 		cancel()
@@ -143,6 +180,15 @@ func (m *Manager) Connect(f store.Forward) error {
 	return nil
 }
 
+// listenTCP 在指定地址监听; 0.0.0.0 明确使用 IPv4, 与实际展示保持一致
+func listenTCP(host string, port int) (net.Listener, error) {
+	network := "tcp"
+	if host == store.ListenAll {
+		network = "tcp4"
+	}
+	return net.Listen(network, fmt.Sprintf("%s:%d", host, port))
+}
+
 // dialAndListen 建立 SSH 连接并监听本地端口
 func (m *Manager) dialAndListen(f store.Forward) (*ssh.Client, net.Listener, error) {
 	auth, err := m.authFor(f)
@@ -159,7 +205,7 @@ func (m *Manager) dialAndListen(f store.Forward) (*ssh.Client, net.Listener, err
 	if err != nil {
 		return nil, nil, fmt.Errorf("SSH 连接失败: %w", err)
 	}
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", f.LocalPort))
+	ln, err := listenTCP(f.ListenHost(), f.LocalPort)
 	if err != nil {
 		_ = client.Close()
 		return nil, nil, fmt.Errorf("本地端口监听失败: %w", err)
@@ -277,6 +323,42 @@ func (m *Manager) runSession(ctx context.Context, st *ConnState, client *ssh.Cli
 		_ = client.Close()
 		return err
 	}
+}
+
+// runLocal 运行本地直接转发, 监听器异常退出时更新状态(无需 SSH 保活/重连)
+func (m *Manager) runLocal(ctx context.Context, f store.Forward, st *ConnState, ln net.Listener) {
+	err := m.acceptLocal(st, ln, f.TargetAddr)
+	if ctx.Err() != nil {
+		return // 用户主动断开
+	}
+	m.mu.Lock()
+	if cur, ok := m.states[f.ID]; ok && cur == st {
+		st.Status = "error"
+		st.Err = "本地监听已停止: " + err.Error()
+	}
+	m.mu.Unlock()
+}
+
+func (m *Manager) acceptLocal(st *ConnState, ln net.Listener, target string) error {
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			return err
+		}
+		go m.handleLocalConn(st, conn, target)
+	}
+}
+
+// handleLocalConn 把一个本地连接直接转发到目标地址
+func (m *Manager) handleLocalConn(st *ConnState, conn net.Conn, target string) {
+	atomic.AddInt32(&st.Conns, 1)
+	defer atomic.AddInt32(&st.Conns, -1)
+	remote, err := net.DialTimeout("tcp", target, 15*time.Second)
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
+	proxy(conn, remote)
 }
 
 // handleConn 把一个本地连接通过 SSH 隧道代理到远端目标

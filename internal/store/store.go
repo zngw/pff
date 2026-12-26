@@ -63,6 +63,7 @@ func LoadStore(path, password string) (*Store, error) {
 	if err := json.Unmarshal(plain, &d); err != nil {
 		return nil, fmt.Errorf("数据解析失败: %w", err)
 	}
+	d.normalize() // 兼容旧版单标签数据
 	return &Store{path: path, password: password, salt: salt, Data: d}, nil
 }
 
@@ -184,6 +185,8 @@ func (s *Store) UpsertForward(f Forward) {
 	if f.ID == "" {
 		f.ID = NewID()
 	}
+	f.NormalizeTags()
+	f.NormalizeListen()
 	for i := range s.Data.Forwards {
 		if s.Data.Forwards[i].ID == f.ID {
 			s.Data.Forwards[i] = f

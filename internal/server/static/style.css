@@ -50,6 +50,7 @@ h3 { margin: 0 0 12px; font-size: 15px; }
 .grid-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 16px; }
 .grid-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 .grid-form label.full { grid-column: 1 / -1; }
+.form-hint { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 13px; }
 input, select, textarea {
   font: inherit; padding: 7px 10px;
   border: 1px solid var(--border); border-radius: 6px;

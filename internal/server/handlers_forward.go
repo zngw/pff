@@ -28,6 +28,8 @@ type ForwardsPage struct {
 	Tags        []string
 	SelectedTag string
 	Edit        *store.Forward
+	EditTags    string
+	EditListen  string
 	Error       string
 	Message     string
 }
@@ -52,7 +54,7 @@ func (a *App) handleForwards(w http.ResponseWriter, r *http.Request) {
 
 	var list []ForwardView
 	for _, f := range data.Forwards {
-		if tag != "" && f.Tag != tag {
+		if tag != "" && !f.HasTag(tag) {
 			continue
 		}
 		fv := ForwardView{Forward: f, KeyName: keyNames[f.KeyID], Status: "disconnected"}
@@ -64,11 +66,15 @@ func (a *App) handleForwards(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var edit *store.Forward
+	editTags := ""
+	editListen := store.ListenLoopback
 	if editID != "" {
 		for i := range data.Forwards {
 			if data.Forwards[i].ID == editID {
 				f := data.Forwards[i]
 				edit = &f
+				editTags = strings.Join(f.TagList(), ", ")
+				editListen = f.ListenHost()
 				break
 			}
 		}
@@ -82,6 +88,8 @@ func (a *App) handleForwards(w http.ResponseWriter, r *http.Request) {
 		Tags:        tagsOf(data),
 		SelectedTag: tag,
 		Edit:        edit,
+		EditTags:    editTags,
+		EditListen:  editListen,
 		Error:       q.Get("error"),
 		Message:     q.Get("msg"),
 	})
@@ -91,9 +99,11 @@ func tagsOf(data store.StoreData) []string {
 	seen := map[string]bool{}
 	var tags []string
 	for _, f := range data.Forwards {
-		if f.Tag != "" && !seen[f.Tag] {
-			seen[f.Tag] = true
-			tags = append(tags, f.Tag)
+		for _, tag := range f.TagList() {
+			if tag != "" && !seen[tag] {
+				seen[tag] = true
+				tags = append(tags, tag)
+			}
 		}
 	}
 	sort.Strings(tags)
@@ -121,32 +131,43 @@ func parseForwardForm(r *http.Request) (store.Forward, string) {
 		return store.Forward{}, "远程目标地址格式不正确, 应为 host:port, 如 localhost:5432"
 	}
 	server := strings.TrimSpace(r.FormValue("server_addr"))
-	if server == "" {
-		return store.Forward{}, "请填写远程服务器地址"
-	}
-	if _, _, err := net.SplitHostPort(server); err != nil {
-		server = server + ":22" // 默认 SSH 端口
-	}
 	user := strings.TrimSpace(r.FormValue("user"))
-	if user == "" {
-		return store.Forward{}, "请填写远程用户"
-	}
 	name := strings.TrimSpace(r.FormValue("name"))
 	if name == "" {
 		return store.Forward{}, "请填写名字"
 	}
+	listenAddr := strings.TrimSpace(r.FormValue("listen_addr"))
+	if listenAddr == "" {
+		listenAddr = store.ListenLoopback
+	}
+	if listenAddr != store.ListenLoopback && listenAddr != store.ListenAll {
+		return store.Forward{}, "监听地址只能是 127.0.0.1 或 0.0.0.0"
+	}
 	pw := r.FormValue("password")
 	keyID := r.FormValue("key_id")
-	if pw == "" && keyID == "" {
-		return store.Forward{}, "远程密码与远程密钥必须二选一"
-	}
-	if pw != "" && keyID != "" {
-		return store.Forward{}, "远程密码与远程密钥只能二选一"
+	if server != "" {
+		// 走 SSH: 需要远程用户和一种认证方式
+		if _, _, err := net.SplitHostPort(server); err != nil {
+			server = server + ":22" // 默认 SSH 端口
+		}
+		if user == "" {
+			return store.Forward{}, "请填写远程用户"
+		}
+		if pw == "" && keyID == "" {
+			return store.Forward{}, "远程密码与远程密钥必须二选一"
+		}
+		if pw != "" && keyID != "" {
+			return store.Forward{}, "远程密码与远程密钥只能二选一"
+		}
+	} else {
+		// 本地直接转发: 不需要远程账号和认证, 清空避免残留
+		user, pw, keyID = "", "", ""
 	}
 	return store.Forward{
 		ID:         strings.TrimSpace(r.FormValue("id")),
 		Name:       name,
-		Tag:        strings.TrimSpace(r.FormValue("tag")),
+		Tags:       store.ParseTags(r.FormValue("tag")),
+		ListenAddr: listenAddr,
 		LocalPort:  port,
 		TargetAddr: target,
 		ServerAddr: server,

@@ -22,7 +22,7 @@ func fileExists(path string) bool {
 }
 
 const sessionCookie = "ssht_sid"
-const sessionTTL = 24 * time.Hour
+const sessionTTL = 30 * 24 * time.Hour // 记住登录 30 天, 访问时自动续期
 
 // App 保存全局运行时状态: 当前解锁的数据、转发管理器、会话
 type App struct {
@@ -74,15 +74,35 @@ func (a *App) currentManager() *forward.Manager {
 	return a.mgr
 }
 
-func (a *App) authed(r *http.Request) bool {
+// sessionLookup 查找并校验会话, 返回 token 与过期时间
+func (a *App) sessionLookup(r *http.Request) (string, time.Time, bool) {
 	c, err := r.Cookie(sessionCookie)
 	if err != nil || c.Value == "" {
-		return false
+		return "", time.Time{}, false
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	exp, ok := a.sessions[c.Value]
-	return ok && time.Now().Before(exp)
+	if !ok || !time.Now().Before(exp) {
+		return "", time.Time{}, false
+	}
+	return c.Value, exp, true
+}
+
+func (a *App) authed(r *http.Request) bool {
+	_, _, ok := a.sessionLookup(r)
+	return ok
+}
+
+func setSessionCookie(w http.ResponseWriter, token string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookie,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   int(sessionTTL / time.Second),
+	})
 }
 
 func (a *App) createSession(w http.ResponseWriter) {
@@ -98,14 +118,7 @@ func (a *App) createSession(w http.ResponseWriter) {
 		}
 	}
 	a.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookie,
-		Value:    token,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteStrictMode,
-		MaxAge:   int(sessionTTL / time.Second),
-	})
+	setSessionCookie(w, token)
 }
 
 func (a *App) destroySession(w http.ResponseWriter, r *http.Request) {
@@ -120,17 +133,25 @@ func (a *App) destroySession(w http.ResponseWriter, r *http.Request) {
 // requireAuth 保护需要登录的页面和接口
 func (a *App) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if a.authed(r) {
-			next(w, r)
+		token, exp, ok := a.sessionLookup(r)
+		if !ok {
+			if r.URL.Path == "/api/status" {
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`[{"status":"unauthorized"}]`))
+				return
+			}
+			http.Redirect(w, r, "/login", http.StatusFound)
 			return
 		}
-		if r.URL.Path == "/api/status" {
-			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`[{"status":"unauthorized"}]`))
-			return
+		// 滑动续期: 剩余有效期不足一半时延长, 避免长时间使用后被踢回登录页
+		if time.Until(exp) < sessionTTL/2 {
+			a.mu.Lock()
+			a.sessions[token] = time.Now().Add(sessionTTL)
+			a.mu.Unlock()
+			setSessionCookie(w, token)
 		}
-		http.Redirect(w, r, "/login", http.StatusFound)
+		next(w, r)
 	}
 }
 
