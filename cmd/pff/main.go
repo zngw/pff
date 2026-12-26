@@ -4,7 +4,6 @@ package main
 import (
 	"flag"
 	"log"
-	"os"
 
 	glog "github.com/zngw/golib/log"
 
@@ -18,19 +17,10 @@ func main() {
 	flag.Parse()
 
 	glog.Init(glog.Option{LogPath: *logPath, LogLevel: "info", MaxDays: 30})
+	// 写入一条启动记录, 保证没有转发连接时日志文件也会被创建
+	glog.Info("访问日志已启动: %s", *logPath)
 
-	path := *dataPath
-	// 从旧版 ssht 升级时沿用原数据文件, 避免看起来像数据丢失
-	if path == "pff.dat" && !fileExists(path) && fileExists("ssht.dat") {
-		path = "ssht.dat"
-		log.Printf("检测到旧数据文件 ssht.dat, 继续使用")
-	}
-	if err := server.Run(*addr, path); err != nil {
+	if err := server.Run(*addr, *dataPath); err != nil {
 		log.Fatal(err)
 	}
-}
-
-func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }
