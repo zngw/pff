@@ -199,6 +199,58 @@ func TestGuardRateLimit(t *testing.T) {
 	}
 }
 
+// TestGeoLookupSendsClientIP 查询归属地时必须通过 ?ip= 传入客户端 IP, 否则接口会返回请求者自己的 IP
+func TestGeoLookupSendsClientIP(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Query().Get("ip")
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_, _ = io.WriteString(w, `{"country":"中国","province":"浙江","city":"杭州","query":"`+got+`","result":0}`)
+	}))
+	defer srv.Close()
+
+	g := newGeoResolver(srv.URL)
+	for _, ip := range []string{"115.204.100.42", "2400:3200::1"} {
+		info, err := g.Lookup(ip)
+		if err != nil {
+			t.Fatalf("查询 %s 失败: %v", ip, err)
+		}
+		if got != ip {
+			t.Fatalf("请求参数 ip = %q, want %q", got, ip)
+		}
+		if info.City != "杭州" {
+			t.Fatalf("城市 = %q, want 杭州", info.City)
+		}
+	}
+}
+
+// TestGeoRejectsRequesterFallback 接口未按 ip 查询时会静默返回请求者 IP, 必须视为查询失败
+func TestGeoRejectsRequesterFallback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 模拟参数丢失/非法时接口返回服务器自己所在的 IP
+		_, _ = io.WriteString(w, `{"country":"中国","province":"浙江","city":"杭州","query":"203.0.113.9","result":0}`)
+	}))
+	defer srv.Close()
+
+	g := newGeoResolver(srv.URL)
+	if info, err := g.Lookup("115.204.100.42"); err == nil {
+		t.Fatalf("返回 IP 与请求不一致时应视为失败, 却返回 %+v", info)
+	}
+}
+
+// TestSameIP IPv6 不同写法应视为同一地址
+func TestSameIP(t *testing.T) {
+	if !sameIP("2400:3200::1", "2400:3200:0000:0000:0000:0000:0000:0001") {
+		t.Fatal("IPv6 不同写法应相等")
+	}
+	if !sameIP("1.2.3.4", "::ffff:1.2.3.4") {
+		t.Fatal("IPv4 映射地址应视为同一地址")
+	}
+	if sameIP("1.2.3.4", "1.2.3.5") {
+		t.Fatal("不同 IP 不应相等")
+	}
+}
+
 func TestGeoResolverCaches(t *testing.T) {
 	var hits int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

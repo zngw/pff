@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -145,8 +146,23 @@ func (g *geoResolver) fetch(ip string) (GeoInfo, error) {
 		}
 		return info, errors.New("归属地查询失败: " + msg)
 	}
+	// 接口在 ip 参数缺失或非法时会回退为请求者自己的 IP 且 result 仍为 0,
+	// 通过回显的 query 校验, 避免把服务器所在位置当成客户端归属地
+	if q := strings.TrimSpace(info.Query); q != "" && !sameIP(q, ip) {
+		return info, fmt.Errorf("归属地接口返回的 IP 与请求不一致: 请求 %s, 返回 %s", ip, q)
+	}
 	if info.Country == "" && info.Province == "" && info.City == "" {
 		return info, errors.New("归属地查询结果为空")
 	}
 	return info, nil
+}
+
+// sameIP 比较两个 IP 文本是否指向同一地址, 兼容 IPv6 的不同写法
+func sameIP(a, b string) bool {
+	aa, errA := netip.ParseAddr(strings.TrimSpace(a))
+	bb, errB := netip.ParseAddr(strings.TrimSpace(b))
+	if errA == nil && errB == nil {
+		return aa.Unmap() == bb.Unmap()
+	}
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
