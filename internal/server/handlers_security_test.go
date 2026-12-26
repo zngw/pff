@@ -103,6 +103,53 @@ func TestParseSecurityRuleFormRate(t *testing.T) {
 	}
 }
 
+// TestSecurityRuleEditSave 编辑已有规则应覆盖保存(动作可从允许改为拒绝)
+func TestSecurityRuleEditSave(t *testing.T) {
+	st, err := store.CreateStore(filepath.Join(t.TempDir(), "test.dat"), "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.UpsertRule(store.SecurityRule{
+		ID: "r1", Name: "规则", Action: store.RuleAllow, Source: store.SourceIPv4,
+		CIDR: "0.0.0.0/0", Tags: []string{"web"},
+	})
+	if err := st.Save(); err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(filepath.Join(t.TempDir(), "unused.dat"), templateFuncs())
+	app.setStore(st)
+
+	// 编辑页不应把 Rate=0 渲染成 value="0", 否则会被 number 的 min=1 校验拦住导致无法提交
+	rec := httptest.NewRecorder()
+	app.handleSecurity(rec, httptest.NewRequest(http.MethodGet, "/security?edit=r1", nil))
+	body := rec.Body.String()
+	if strings.Contains(body, `name="rate" type="number" min="1" max="1000000" value="0"`) {
+		t.Fatal("编辑页不应渲染非法的限频值 0")
+	}
+	if !strings.Contains(body, `value="规则"`) {
+		t.Fatal("编辑页未回显规则名称")
+	}
+
+	rec = httptest.NewRecorder()
+	app.handleSecuritySave(rec, securityFormRequest(map[string]string{
+		"id": "r1", "name": "规则", "action": store.RuleDeny,
+		"source": store.SourceIPv4, "cidr": "0.0.0.0/0", "tag": "web",
+	}))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("保存后应重定向, got %d", rec.Code)
+	}
+	rules := st.Snapshot().Rules
+	if len(rules) != 1 {
+		t.Fatalf("编辑不应新增规则, 当前 %d 条", len(rules))
+	}
+	if rules[0].Action != store.RuleDeny {
+		t.Fatalf("动作应改为拒绝, got %q", rules[0].Action)
+	}
+	if len(rules[0].Tags) != 1 || rules[0].Tags[0] != "web" {
+		t.Fatalf("Tag 应保留, got %v", rules[0].Tags)
+	}
+}
+
 // TestSecurityRuleSaveAndRender 保存规则后页面应展示, 并写入数据文件
 func TestSecurityRuleSaveAndRender(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.dat")

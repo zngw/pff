@@ -32,7 +32,7 @@
     <label id="countryField">国家<input name="country" value="{{if .Edit}}{{.Edit.Country}}{{end}}" placeholder="如 中国，留空不判断"></label>
     <label id="provinceField">省份<input name="province" value="{{if .Edit}}{{.Edit.Province}}{{end}}" placeholder="如 浙江，留空不判断"></label>
     <label id="cityField">城市<input name="city" value="{{if .Edit}}{{.Edit.City}}{{end}}" placeholder="如 杭州，留空不判断"></label>
-    <label id="rateField">限频次数<input name="rate" type="number" min="1" max="1000000" value="{{if .Edit}}{{.Edit.Rate}}{{end}}" placeholder="如 60"></label>
+    <label id="rateField">限频次数<input name="rate" type="number" min="1" max="1000000" value="{{if and .Edit .Edit.Rate}}{{.Edit.Rate}}{{end}}" placeholder="如 60"></label>
     <label id="unitField">频率单位<select name="rate_unit">
       <option value="second" {{if and .Edit (eq .Edit.RateUnit "second")}}selected{{end}}>次/秒</option>
       <option value="minute" {{if and .Edit (eq .Edit.RateUnit "minute")}}selected{{end}}>次/分钟</option>
