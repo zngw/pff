@@ -7,42 +7,18 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 )
 
 // Run 启动 HTTP 服务并阻塞, 直到服务出错或收到退出信号
 func Run(addr, dataPath string) error {
-	staticFS, err := fs.Sub(embedFS, "static")
+	app := NewApp(dataPath, templateFuncs())
+	mux, err := newMux(app)
 	if err != nil {
 		return err
 	}
-
-	app := NewApp(dataPath, templateFuncs())
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /login", app.handleLoginGet)
-	mux.HandleFunc("POST /login", app.handleLoginPost)
-	mux.HandleFunc("POST /logout", app.handleLogout)
-	mux.HandleFunc("POST /reset", app.handleReset)
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
-
-	mux.HandleFunc("GET /{$}", app.requireAuth(app.handleForwards))
-	mux.HandleFunc("POST /forward/save", app.requireAuth(app.handleForwardSave))
-	mux.HandleFunc("POST /forward/delete", app.requireAuth(app.handleForwardDelete))
-	mux.HandleFunc("POST /forward/connect", app.requireAuth(app.handleForwardConnect))
-	mux.HandleFunc("POST /forward/disconnect", app.requireAuth(app.handleForwardDisconnect))
-	mux.HandleFunc("POST /forward/batch", app.requireAuth(app.handleForwardBatch))
-	mux.HandleFunc("GET /security", app.requireAuth(app.handleSecurity))
-	mux.HandleFunc("POST /security/save", app.requireAuth(app.handleSecuritySave))
-	mux.HandleFunc("POST /security/delete", app.requireAuth(app.handleSecurityDelete))
-	mux.HandleFunc("POST /security/move", app.requireAuth(app.handleSecurityMove))
-	mux.HandleFunc("GET /keys", app.requireAuth(app.handleKeys))
-	mux.HandleFunc("POST /key/save", app.requireAuth(app.handleKeySave))
-	mux.HandleFunc("POST /key/delete", app.requireAuth(app.handleKeyDelete))
-	mux.HandleFunc("GET /password", app.requireAuth(app.handlePasswordPage))
-	mux.HandleFunc("POST /password/change", app.requireAuth(app.handlePasswordChange))
-	mux.HandleFunc("GET /api/status", app.requireAuth(app.handleStatus))
 
 	srv := &http.Server{
 		Addr:              addr,
@@ -72,4 +48,48 @@ func Run(addr, dataPath string) error {
 		log.Println("已退出")
 		return nil
 	}
+}
+
+// newMux 注册所有路由; 单独抽出便于测试
+func newMux(app *App) (*http.ServeMux, error) {
+	staticFS, err := fs.Sub(embedFS, "static")
+	if err != nil {
+		return nil, err
+	}
+	icon, err := fs.ReadFile(embedFS, "static/favicon.ico")
+	if err != nil {
+		return nil, err
+	}
+
+	mux := http.NewServeMux()
+	// 网站图标: 直接内嵌返回, 无需登录
+	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/x-icon")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		w.Header().Set("Content-Length", strconv.Itoa(len(icon)))
+		_, _ = w.Write(icon)
+	})
+	mux.HandleFunc("GET /login", app.handleLoginGet)
+	mux.HandleFunc("POST /login", app.handleLoginPost)
+	mux.HandleFunc("POST /logout", app.handleLogout)
+	mux.HandleFunc("POST /reset", app.handleReset)
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
+
+	mux.HandleFunc("GET /{$}", app.requireAuth(app.handleForwards))
+	mux.HandleFunc("POST /forward/save", app.requireAuth(app.handleForwardSave))
+	mux.HandleFunc("POST /forward/delete", app.requireAuth(app.handleForwardDelete))
+	mux.HandleFunc("POST /forward/connect", app.requireAuth(app.handleForwardConnect))
+	mux.HandleFunc("POST /forward/disconnect", app.requireAuth(app.handleForwardDisconnect))
+	mux.HandleFunc("POST /forward/batch", app.requireAuth(app.handleForwardBatch))
+	mux.HandleFunc("GET /security", app.requireAuth(app.handleSecurity))
+	mux.HandleFunc("POST /security/save", app.requireAuth(app.handleSecuritySave))
+	mux.HandleFunc("POST /security/delete", app.requireAuth(app.handleSecurityDelete))
+	mux.HandleFunc("POST /security/move", app.requireAuth(app.handleSecurityMove))
+	mux.HandleFunc("GET /keys", app.requireAuth(app.handleKeys))
+	mux.HandleFunc("POST /key/save", app.requireAuth(app.handleKeySave))
+	mux.HandleFunc("POST /key/delete", app.requireAuth(app.handleKeyDelete))
+	mux.HandleFunc("GET /password", app.requireAuth(app.handlePasswordPage))
+	mux.HandleFunc("POST /password/change", app.requireAuth(app.handlePasswordChange))
+	mux.HandleFunc("GET /api/status", app.requireAuth(app.handleStatus))
+	return mux, nil
 }
