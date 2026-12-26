@@ -1,8 +1,12 @@
 {{define "content"}}
 <div class="page-head">
   <h2>安全规则</h2>
+  <div class="tags">
+    <a href="/security" class="tag {{if not .SelectedTag}}tag-active{{end}}">全部</a>
+    {{range .Tags}}<a href="/security?tag={{. | urlquery}}" class="tag {{if eq . $.SelectedTag}}tag-active{{end}}">{{.}}</a>{{end}}
+  </div>
 </div>
-<p class="desc">规则按列表从上到下依次匹配，命中第一条即按该规则处理，没有规则命中时默认放行。规则作用于所有转发端口（SSH 隧道与本地直接转发）的新连接。</p>
+<p class="desc">规则按列表从上到下依次匹配，命中第一条即按该规则处理，没有规则命中时默认放行。规则需要设置 Tag，并在转发列表中选择对应的「安全规则 Tag」后才会对该转发生效；转发留空表示不使用任何规则。</p>
 
 {{if .Message}}<div class="alert ok">{{.Message}}</div>{{end}}
 {{if .Error}}<div class="alert error">{{.Error}}</div>{{end}}
@@ -11,7 +15,9 @@
   <h3>{{if .Edit}}编辑规则{{else}}添加规则{{end}}</h3>
   <form method="post" action="/security/save" class="grid-form" autocomplete="off">
     {{if .Edit}}<input type="hidden" name="id" value="{{.Edit.ID}}">{{end}}
+    <input type="hidden" name="tag_filter" value="{{.SelectedTag}}">
     <label>名称<input name="name" value="{{if .Edit}}{{.Edit.Name}}{{end}}" placeholder="如：仅限公司网络" required></label>
+    <label>Tag<input name="tag" value="{{.EditTags}}" placeholder="多个用英文逗号分隔，如 web,prod"></label>
     <label>动作<select name="action" id="ruleAction" onchange="syncRuleFields()">
       <option value="allow" {{if and .Edit (eq .Edit.Action "allow")}}selected{{end}}>允许</option>
       <option value="deny" {{if and .Edit (eq .Edit.Action "deny")}}selected{{end}}>拒绝</option>
@@ -32,10 +38,10 @@
       <option value="minute" {{if and .Edit (eq .Edit.RateUnit "minute")}}selected{{end}}>次/分钟</option>
       <option value="hour" {{if and .Edit (eq .Edit.RateUnit "hour")}}selected{{end}}>次/小时</option>
     </select></label>
-    <p class="form-hint">IPv4/IPv6 不写掩码时按单个 IP（/32 或 /128）处理。区域规则通过 https://ip.zengwu.com.cn 查询客户端归属地，国家、省份、城市留空的项不参与判断；归属地接口异常时区域规则不会命中。</p>
+    <p class="form-hint">IPv4/IPv6 不写掩码时按单个 IP（/32 或 /128）处理。区域规则通过 https://ip.zengwu.com.cn 查询客户端归属地，国家、省份、城市留空的项不参与判断；归属地结果在内存中缓存，7 天无访问自动清理，接口异常时区域规则不会命中。</p>
     <div class="form-actions">
       <button type="submit" class="primary">{{if .Edit}}保存修改{{else}}添加{{end}}</button>
-      {{if .Edit}}<a class="btn" href="/security">取消</a>{{end}}
+      {{if .Edit}}<a class="btn" href="/security?tag={{.SelectedTag | urlquery}}">取消</a>{{end}}
     </div>
   </form>
 </div>
@@ -43,25 +49,26 @@
 <div class="panel">
   <div class="list-head"><h3>规则列表 ({{len .Rules}})</h3></div>
   <table class="tbl">
-    <thead><tr><th style="width:48px">顺序</th><th>名称</th><th>动作</th><th>来源</th><th>匹配条件</th><th>频率</th><th>操作</th></tr></thead>
+    <thead><tr><th style="width:48px">顺序</th><th>名称</th><th>Tag</th><th>动作</th><th>来源</th><th>匹配条件</th><th>频率</th><th>操作</th></tr></thead>
     <tbody>
     {{range $i, $r := .Rules}}
     <tr>
       <td>{{add1 $i}}</td>
       <td>{{$r.Name}}</td>
+      <td>{{range $r.Tags}}<a href="/security?tag={{. | urlquery}}" class="tag tag-small">{{.}}</a> {{else}}<span class="muted">未设置</span>{{end}}</td>
       <td>{{$r.ActionText}}</td>
       <td>{{$r.SourceText}}</td>
       <td>{{$r.MatchText}}</td>
       <td>{{if $r.RateText}}{{$r.RateText}}{{else}}<span class="muted">-</span>{{end}}</td>
       <td class="ops">
-        <form method="post" action="/security/move" class="inline"><input type="hidden" name="id" value="{{$r.ID}}"><input type="hidden" name="dir" value="up"><button {{if eq $i 0}}disabled{{end}}>上移</button></form>
-        <form method="post" action="/security/move" class="inline"><input type="hidden" name="id" value="{{$r.ID}}"><input type="hidden" name="dir" value="down"><button {{if eq $i (sub1 (len $.Rules))}}disabled{{end}}>下移</button></form>
-        <a class="btn" href="/security?edit={{$r.ID}}">编辑</a>
-        <form method="post" action="/security/delete" class="inline" onsubmit="return confirm('确定删除规则「{{$r.Name}}」吗？')"><input type="hidden" name="id" value="{{$r.ID}}"><button class="danger">删除</button></form>
+        <form method="post" action="/security/move" class="inline"><input type="hidden" name="id" value="{{$r.ID}}"><input type="hidden" name="dir" value="up"><input type="hidden" name="tag_filter" value="{{$.SelectedTag}}"><button {{if eq $i 0}}disabled{{end}}>上移</button></form>
+        <form method="post" action="/security/move" class="inline"><input type="hidden" name="id" value="{{$r.ID}}"><input type="hidden" name="dir" value="down"><input type="hidden" name="tag_filter" value="{{$.SelectedTag}}"><button {{if eq $i (sub1 (len $.Rules))}}disabled{{end}}>下移</button></form>
+        <a class="btn" href="/security?edit={{$r.ID}}&tag={{$.SelectedTag | urlquery}}">编辑</a>
+        <form method="post" action="/security/delete" class="inline" onsubmit="return confirm('确定删除规则「{{$r.Name}}」吗？')"><input type="hidden" name="id" value="{{$r.ID}}"><input type="hidden" name="tag_filter" value="{{$.SelectedTag}}"><button class="danger">删除</button></form>
       </td>
     </tr>
     {{else}}
-    <tr><td colspan="7" class="empty">暂无安全规则，所有转发端口默认放行</td></tr>
+    <tr><td colspan="8" class="empty">暂无安全规则，转发默认不使用规则</td></tr>
     {{end}}
     </tbody>
   </table>

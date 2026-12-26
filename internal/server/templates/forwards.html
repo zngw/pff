@@ -17,6 +17,10 @@
     <input type="hidden" name="tag_filter" value="{{.SelectedTag}}">
     <label>名字<input name="name" value="{{if .Edit}}{{.Edit.Name}}{{end}}" required></label>
     <label>Tag<input name="tag" value="{{.EditTags}}" placeholder="可选，多个用英文逗号分隔，如 web,prod"></label>
+    <label>安全规则 Tag<select name="security_tag">
+      <option value="">-- 不使用安全规则 --</option>
+      {{range .RuleTags}}<option value="{{.}}" {{if and $.Edit (eq $.Edit.SecurityTag .)}}selected{{end}}>{{.}}</option>{{end}}
+    </select></label>
     <label>本地监听地址<select name="listen_addr">
       <option value="127.0.0.1" {{if eq .EditListen "127.0.0.1"}}selected{{end}}>127.0.0.1（仅本机）</option>
       <option value="0.0.0.0" {{if eq .EditListen "0.0.0.0"}}selected{{end}}>0.0.0.0（所有网卡，局域网可访问）</option>
@@ -30,7 +34,7 @@
       <option value="">-- 不使用密钥 --</option>
       {{range .Keys}}<option value="{{.ID}}" {{if and $.Edit (eq $.Edit.KeyID .ID)}}selected{{end}}>{{.Name}}</option>{{end}}
     </select></label>
-    <p class="form-hint">远程服务器地址留空时启用「本地直接转发」：在所选监听地址的本地端口上监听，并直接连接目标地址，无需远程用户、密码或密钥。</p>
+    <p class="form-hint">远程服务器地址留空时启用「本地直接转发」：在所选监听地址的本地端口上监听，并直接连接目标地址，无需远程用户、密码或密钥。「安全规则 Tag」留空表示不使用安全规则，选择后仅应用安全规则页中带该 Tag 的规则。</p>
     <div class="form-actions">
       <button type="submit" class="primary">{{if .Edit}}保存修改{{else}}添加{{end}}</button>
       {{if .Edit}}<a class="btn" href="/?tag={{.SelectedTag | urlquery}}">取消</a>{{end}}
@@ -49,7 +53,7 @@
   <table class="tbl">
     <thead><tr>
       <th style="width:32px"><input type="checkbox" id="checkAll" onclick="toggleAll(this)"></th>
-      <th>名字</th><th>Tag</th><th>本地监听</th><th>远程目标</th><th>远程服务器</th><th>用户</th><th>认证</th><th>状态</th><th>操作</th>
+      <th>名字</th><th>Tag</th><th>安全规则</th><th>本地监听</th><th>远程目标</th><th>远程服务器</th><th>用户</th><th>认证</th><th>状态</th><th>操作</th>
     </tr></thead>
     <tbody>
     {{range .Forwards}}
@@ -57,6 +61,7 @@
       <td><input type="checkbox" name="bid" value="{{.ID}}"></td>
       <td>{{.Name}}</td>
       <td>{{range .TagList}}<a href="/?tag={{. | urlquery}}" class="tag tag-small">{{.}}</a> {{end}}</td>
+      <td>{{if .SecurityTag}}<a href="/security?tag={{.SecurityTag | urlquery}}" class="tag tag-small">{{.SecurityTag}}</a>{{else}}<span class="muted">不使用</span>{{end}}</td>
       <td>{{.ListenHost}}:{{.LocalPort}}</td>
       <td>{{.TargetAddr}}</td>
       <td>{{.ServerAddr}}</td>
@@ -74,7 +79,7 @@
       </td>
     </tr>
     {{else}}
-    <tr><td colspan="10" class="empty">暂无转发配置，请先在上方添加</td></tr>
+    <tr><td colspan="11" class="empty">暂无转发配置，请先在上方添加</td></tr>
     {{end}}
     </tbody>
   </table>

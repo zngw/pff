@@ -2,6 +2,9 @@ module github.com/zngw/pff
 
 go 1.26.2
 
-require golang.org/x/crypto v0.59.0
+require (
+	github.com/zngw/golib v1.4.8
+	golang.org/x/crypto v0.59.0
+)
 
 require golang.org/x/sys v0.50.0 // indirect

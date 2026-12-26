@@ -96,13 +96,16 @@ func TestUpsertForwardCleansTags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.UpsertForward(Forward{ID: "f1", Tags: []string{" web ", "prod", "web"}, Tag: "db"})
+	st.UpsertForward(Forward{ID: "f1", Tags: []string{" web ", "prod", "web"}, Tag: "db", SecurityTag: " sec "})
 	f, _ := st.GetForward("f1")
 	if want := []string{"web", "prod", "db"}; !reflect.DeepEqual(f.Tags, want) {
 		t.Fatalf("tags = %v, want %v", f.Tags, want)
 	}
 	if f.Tag != "" {
 		t.Fatalf("旧字段应为空, got %q", f.Tag)
+	}
+	if f.SecurityTag != "sec" {
+		t.Fatalf("安全规则 Tag 应去掉空白, got %q", f.SecurityTag)
 	}
 }
 
@@ -137,12 +140,19 @@ func TestNormalizeListen(t *testing.T) {
 func TestSecurityRuleNormalize(t *testing.T) {
 	r := SecurityRule{
 		Name: "  x  ", Action: "bad", Source: "bad",
+		Tags:    []string{" web ", "prod", "web"},
 		Country: " 中国 ", Province: " 浙江 ", City: " 杭州 ",
 		Rate: 5, RateUnit: "day",
 	}
 	r.Normalize()
 	if r.Name != "x" {
 		t.Fatalf("名称应去掉空白, got %q", r.Name)
+	}
+	if want := []string{"web", "prod"}; !reflect.DeepEqual(r.Tags, want) {
+		t.Fatalf("Tag 应去重清洗, got %v want %v", r.Tags, want)
+	}
+	if !r.HasTag("prod") || r.HasTag("db") {
+		t.Fatal("HasTag 结果不正确")
 	}
 	if r.Action != RuleAllow || r.Source != SourceIPv4 {
 		t.Fatalf("非法动作/来源应回退到默认值, got action=%q source=%q", r.Action, r.Source)

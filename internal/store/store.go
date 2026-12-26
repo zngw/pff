@@ -188,6 +188,7 @@ func (s *Store) UpsertForward(f Forward) {
 	}
 	f.NormalizeTags()
 	f.NormalizeListen()
+	f.NormalizeSecurityTag()
 	for i := range s.Data.Forwards {
 		if s.Data.Forwards[i].ID == f.ID {
 			s.Data.Forwards[i] = f

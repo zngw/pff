@@ -16,11 +16,14 @@ import (
 // {"city":"杭州","country":"中国","district":"","isp":"电信","msg":"成功","province":"浙江","query":"115.204.100.42","result":0}
 const geoEndpoint = "https://ip.zengwu.com.cn"
 
-// geoCacheTTL 是归属地查询结果的缓存时长, 避免每条连接都请求外部接口
-const geoCacheTTL = 6 * time.Hour
+// geoIdleTTL 是归属地缓存的空闲保留时长: 超过该时间没有访问的 IP 会被清理(仅内存, 重启丢失)
+const geoIdleTTL = 7 * 24 * time.Hour
 
 // geoFailTTL 是查询失败结果的缓存时长, 防止接口故障时被反复重试
 const geoFailTTL = time.Minute
+
+// geoSweepInterval 是清理空闲缓存的最小间隔
+const geoSweepInterval = 10 * time.Minute
 
 // GeoInfo 是归属地接口返回的数据
 type GeoInfo struct {
@@ -35,51 +38,90 @@ type GeoInfo struct {
 }
 
 type geoEntry struct {
-	info   GeoInfo
-	err    error
-	expire time.Time
+	info       GeoInfo
+	err        error
+	failUntil  time.Time // 仅失败结果有效
+	lastAccess time.Time
 }
 
 // geoResolver 负责查询并缓存 IP 归属地
 type geoResolver struct {
 	endpoint string
 	client   *http.Client
+	now      func() time.Time
 	mu       sync.Mutex
 	cache    map[string]geoEntry
+	swept    time.Time
 }
 
 func newGeoResolver(endpoint string) *geoResolver {
 	return &geoResolver{
 		endpoint: strings.TrimRight(endpoint, "/"),
 		client:   &http.Client{Timeout: 5 * time.Second},
+		now:      time.Now,
 		cache:    make(map[string]geoEntry),
+		swept:    time.Now(),
 	}
 }
 
-// Lookup 查询 IP 归属地, 成功结果缓存 6 小时, 失败结果缓存 1 分钟
+// Lookup 查询 IP 归属地. 成功结果一直保留, 7 天无访问后清理;
+// 失败结果只缓存 1 分钟, 避免接口临时故障期间反复请求.
 func (g *geoResolver) Lookup(ip string) (GeoInfo, error) {
-	now := time.Now()
+	now := g.now()
+
 	g.mu.Lock()
-	if e, ok := g.cache[ip]; ok && now.Before(e.expire) {
-		g.mu.Unlock()
-		return e.info, e.err
+	if e, ok := g.cache[ip]; ok {
+		if e.err == nil {
+			if now.Sub(e.lastAccess) <= geoIdleTTL {
+				e.lastAccess = now
+				g.cache[ip] = e
+				g.mu.Unlock()
+				return e.info, nil
+			}
+			delete(g.cache, ip) // 空闲超过 7 天, 重新查询
+		} else if now.Before(e.failUntil) {
+			e.lastAccess = now
+			g.cache[ip] = e
+			g.mu.Unlock()
+			return e.info, e.err
+		}
 	}
 	g.mu.Unlock()
 
 	info, err := g.fetch(ip)
-	ttl := geoCacheTTL
-	if err != nil {
-		ttl = geoFailTTL
-	}
 
 	g.mu.Lock()
-	if len(g.cache) > 10000 {
+	g.sweepLocked(now)
+	if err != nil {
+		g.cache[ip] = geoEntry{info: info, err: err, failUntil: now.Add(geoFailTTL), lastAccess: now}
+	} else {
+		g.cache[ip] = geoEntry{info: info, lastAccess: now}
+	}
+	g.mu.Unlock()
+	return info, err
+}
+
+// sweepLocked 清理空闲超过 7 天的成功缓存与已过期的失败缓存
+func (g *geoResolver) sweepLocked(now time.Time) {
+	if now.Sub(g.swept) < geoSweepInterval {
+		return
+	}
+	g.swept = now
+	for k, e := range g.cache {
+		if e.err == nil {
+			if now.Sub(e.lastAccess) > geoIdleTTL {
+				delete(g.cache, k)
+			}
+			continue
+		}
+		if now.After(e.failUntil) {
+			delete(g.cache, k)
+		}
+	}
+	// 极端情况下(短时间大量不同 IP)避免内存无限增长
+	if len(g.cache) > 100000 {
 		g.cache = make(map[string]geoEntry)
 	}
-	g.cache[ip] = geoEntry{info: info, err: err, expire: now.Add(ttl)}
-	g.mu.Unlock()
-
-	return info, err
 }
 
 func (g *geoResolver) fetch(ip string) (GeoInfo, error) {

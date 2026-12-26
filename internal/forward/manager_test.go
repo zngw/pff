@@ -294,7 +294,7 @@ func TestLocalDirectForward(t *testing.T) {
 	}
 }
 
-// TestSecurityRuleBlocksLocalConn 拒绝规则应关闭本地直接转发的入站连接
+// TestSecurityRuleBlocksLocalConn 拒绝规则只对选择了对应 Tag 的转发生效
 func TestSecurityRuleBlocksLocalConn(t *testing.T) {
 	st, err := store.CreateStore(filepath.Join(t.TempDir(), "test.dat"), "pw")
 	if err != nil {
@@ -303,12 +303,12 @@ func TestSecurityRuleBlocksLocalConn(t *testing.T) {
 	echo := startEchoServer(t)
 	st.UpsertRule(store.SecurityRule{
 		ID: "deny-local", Name: "拒绝本机", Action: store.RuleDeny,
-		Source: store.SourceIPv4, CIDR: "127.0.0.1/32",
+		Source: store.SourceIPv4, CIDR: "127.0.0.1/32", Tags: []string{"web"},
 	})
 
 	f := store.Forward{
 		ID: "sec1", Name: "sec", LocalPort: freePort(t),
-		TargetAddr: echo.Addr().String(),
+		TargetAddr: echo.Addr().String(), SecurityTag: "web",
 	}
 	m := NewManager(st)
 	defer m.StopAll()
@@ -321,8 +321,6 @@ func TestSecurityRuleBlocksLocalConn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("连接本地监听端口失败: %v", err)
 	}
-	defer conn.Close()
-
 	if _, err := conn.Write([]byte("ping")); err != nil {
 		t.Fatal(err)
 	}
@@ -330,5 +328,33 @@ func TestSecurityRuleBlocksLocalConn(t *testing.T) {
 	buf := make([]byte, 4)
 	if n, err := conn.Read(buf); err == nil && n > 0 {
 		t.Fatalf("连接应被安全规则拦截, 却收到回显 %q", buf[:n])
+	}
+	_ = conn.Close()
+	m.Disconnect("sec1")
+
+	// 同一个转发不选 Tag 时不使用任何规则, 应正常回显
+	f2 := store.Forward{
+		ID: "sec2", Name: "sec-no-tag", LocalPort: freePort(t),
+		TargetAddr: echo.Addr().String(),
+	}
+	if err := m.Connect(f2); err != nil {
+		t.Fatalf("Connect 无规则转发: %v", err)
+	}
+	waitStatus(t, m, "sec2", "connected", 2*time.Second)
+	conn2, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", f2.LocalPort), time.Second)
+	if err != nil {
+		t.Fatalf("连接本地监听端口失败: %v", err)
+	}
+	defer conn2.Close()
+	if _, err := conn2.Write([]byte("pong")); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn2.SetReadDeadline(time.Now().Add(2 * time.Second))
+	buf2 := make([]byte, 4)
+	if _, err := io.ReadFull(conn2, buf2); err != nil {
+		t.Fatalf("未选择 Tag 时不应被拦截: %v", err)
+	}
+	if string(buf2) != "pong" {
+		t.Fatalf("回显 = %q, want pong", buf2)
 	}
 }

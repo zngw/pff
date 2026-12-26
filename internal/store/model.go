@@ -32,6 +32,8 @@ type Forward struct {
 	Tags []string `json:"tags,omitempty"`
 	// Tag 是旧版本的单标签字段, 仅用于兼容读取, 迁移后始终为空
 	Tag string `json:"tag,omitempty"`
+	// SecurityTag 选择要应用的安全规则标签, 留空表示不使用安全规则
+	SecurityTag string `json:"security_tag,omitempty"`
 	// ListenAddr 是本地监听地址: 127.0.0.1(默认, 仅本机) 或 0.0.0.0(所有网卡)
 	ListenAddr string `json:"listen_addr,omitempty"`
 	LocalPort  int    `json:"local_port"`
@@ -88,6 +90,16 @@ func (f Forward) HasTag(tag string) bool {
 	return false
 }
 
+// HasTag 判断安全规则是否带有指定标签
+func (r SecurityRule) HasTag(tag string) bool {
+	for _, t := range r.Tags {
+		if t == tag {
+			return true
+		}
+	}
+	return false
+}
+
 // IsLocalDirect 表示未配置远程服务器, 直接在本地监听并转发到 TargetAddr
 func (f Forward) IsLocalDirect() bool {
 	return strings.TrimSpace(f.ServerAddr) == ""
@@ -106,6 +118,11 @@ func (f *Forward) NormalizeListen() {
 	if f.ListenAddr != ListenLoopback && f.ListenAddr != ListenAll {
 		f.ListenAddr = ListenLoopback
 	}
+}
+
+// NormalizeSecurityTag 清理安全规则标签
+func (f *Forward) NormalizeSecurityTag() {
+	f.SecurityTag = strings.TrimSpace(f.SecurityTag)
 }
 
 // 安全规则的动作
@@ -135,6 +152,8 @@ type SecurityRule struct {
 	Name   string `json:"name"`
 	Action string `json:"action"` // allow / deny / limit
 	Source string `json:"source"` // ipv4 / ipv6 / region
+	// Tags 是规则标签, 转发列表通过「安全规则 Tag」选择要应用的规则
+	Tags []string `json:"tags,omitempty"`
 	// CIDR 是 IPv4/IPv6 网段, 单 IP 会补全为 /32 或 /128
 	CIDR string `json:"cidr,omitempty"`
 	// 区域规则的国家/省/市, 留空的项不参与判断
@@ -224,6 +243,7 @@ func (r SecurityRule) RateText() string {
 func (r *SecurityRule) Normalize() {
 	r.ID = strings.TrimSpace(r.ID)
 	r.Name = strings.TrimSpace(r.Name)
+	r.Tags = ParseTags(strings.Join(r.Tags, ","))
 	r.CIDR = strings.TrimSpace(r.CIDR)
 	r.Country = strings.TrimSpace(r.Country)
 	r.Province = strings.TrimSpace(r.Province)
@@ -270,6 +290,7 @@ func (d *StoreData) normalize() {
 	for i := range d.Forwards {
 		d.Forwards[i].NormalizeTags()
 		d.Forwards[i].NormalizeListen()
+		d.Forwards[i].NormalizeSecurityTag()
 	}
 	for i := range d.Rules {
 		d.Rules[i].Normalize()

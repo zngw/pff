@@ -95,6 +95,36 @@ func TestParseForwardFormSSHNeedsAuth(t *testing.T) {
 	}
 }
 
+// TestParseForwardFormSecurityTag 转发应保存选择的安全规则 Tag, 留空表示不使用规则
+func TestParseForwardFormSecurityTag(t *testing.T) {
+	mkReq := func(tag string) *http.Request {
+		form := url.Values{}
+		form.Set("local_port", "15432")
+		form.Set("target_addr", "127.0.0.1:5432")
+		form.Set("name", "安全规则")
+		form.Set("security_tag", tag)
+		req := httptest.NewRequest(http.MethodPost, "/forward/save", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return req
+	}
+
+	f, errMsg := parseForwardForm(mkReq(" web "))
+	if errMsg != "" {
+		t.Fatalf("解析失败: %s", errMsg)
+	}
+	if f.SecurityTag != "web" {
+		t.Fatalf("SecurityTag = %q, want web", f.SecurityTag)
+	}
+
+	f, errMsg = parseForwardForm(mkReq(""))
+	if errMsg != "" {
+		t.Fatalf("解析失败: %s", errMsg)
+	}
+	if f.SecurityTag != "" {
+		t.Fatalf("留空时不应使用规则, got %q", f.SecurityTag)
+	}
+}
+
 func TestParseForwardFormListenAddr(t *testing.T) {
 	newReq := func(listen string) *http.Request {
 		form := url.Values{}

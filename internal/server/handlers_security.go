@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -12,25 +13,53 @@ import (
 
 // SecurityPage 是安全规则页面的渲染数据
 type SecurityPage struct {
-	Active  string
-	Rules   []store.SecurityRule
-	Edit    *store.SecurityRule
-	Error   string
-	Message string
+	Active      string
+	Rules       []store.SecurityRule
+	Tags        []string
+	SelectedTag string
+	Edit        *store.SecurityRule
+	EditTags    string
+	Error       string
+	Message     string
 }
 
-func redirectSecurity(w http.ResponseWriter, r *http.Request, errMsg, msg string) {
-	target := "/security"
+func redirectSecurity(w http.ResponseWriter, r *http.Request, tag, errMsg, msg string) {
+	q := url.Values{}
+	if tag != "" {
+		q.Set("tag", tag)
+	}
 	if errMsg != "" {
-		target += "?error=" + url.QueryEscape(errMsg)
-	} else if msg != "" {
-		target += "?msg=" + url.QueryEscape(msg)
+		q.Set("error", errMsg)
+	}
+	if msg != "" {
+		q.Set("msg", msg)
+	}
+	target := "/security"
+	if len(q) > 0 {
+		target += "?" + q.Encode()
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
+// ruleTagsOf 收集所有安全规则标签(去重排序), 供筛选与转发下拉框使用
+func ruleTagsOf(data store.StoreData) []string {
+	seen := map[string]bool{}
+	var tags []string
+	for _, rule := range data.Rules {
+		for _, tag := range rule.Tags {
+			if tag != "" && !seen[tag] {
+				seen[tag] = true
+				tags = append(tags, tag)
+			}
+		}
+	}
+	sort.Strings(tags)
+	return tags
+}
+
 func (a *App) handleSecurity(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	tag := q.Get("tag")
 	s := a.currentStore()
 	if s == nil {
 		http.Redirect(w, r, "/login", http.StatusFound)
@@ -38,23 +67,36 @@ func (a *App) handleSecurity(w http.ResponseWriter, r *http.Request) {
 	}
 	data := s.Snapshot()
 
+	var list []store.SecurityRule
+	for _, rule := range data.Rules {
+		if tag != "" && !rule.HasTag(tag) {
+			continue
+		}
+		list = append(list, rule)
+	}
+
 	var edit *store.SecurityRule
+	editTags := ""
 	if id := q.Get("edit"); id != "" {
 		for i := range data.Rules {
 			if data.Rules[i].ID == id {
 				rule := data.Rules[i]
 				edit = &rule
+				editTags = strings.Join(rule.Tags, ", ")
 				break
 			}
 		}
 	}
 
 	a.render(w, "security", "layout", SecurityPage{
-		Active:  "security",
-		Rules:   data.Rules,
-		Edit:    edit,
-		Error:   q.Get("error"),
-		Message: q.Get("msg"),
+		Active:      "security",
+		Rules:       list,
+		Tags:        ruleTagsOf(data),
+		SelectedTag: tag,
+		Edit:        edit,
+		EditTags:    editTags,
+		Error:       q.Get("error"),
+		Message:     q.Get("msg"),
 	})
 }
 
@@ -80,6 +122,7 @@ func parseSecurityRuleForm(r *http.Request) (store.SecurityRule, string) {
 		Name:   name,
 		Action: action,
 		Source: source,
+		Tags:   store.ParseTags(r.FormValue("tag")),
 	}
 
 	switch source {
@@ -164,14 +207,15 @@ func normalizeCIDR(raw, source string) (string, string) {
 
 func (a *App) handleSecuritySave(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
+	tag := r.FormValue("tag_filter")
 	rule, errMsg := parseSecurityRuleForm(r)
 	if errMsg != "" {
-		redirectSecurity(w, r, errMsg, "")
+		redirectSecurity(w, r, tag, errMsg, "")
 		return
 	}
 	s := a.currentStore()
 	if s == nil {
-		redirectSecurity(w, r, "会话已失效，请重新登录", "")
+		redirectSecurity(w, r, tag, "会话已失效，请重新登录", "")
 		return
 	}
 	isNew := rule.ID == ""
@@ -180,22 +224,23 @@ func (a *App) handleSecuritySave(w http.ResponseWriter, r *http.Request) {
 	}
 	s.UpsertRule(rule)
 	if err := s.Save(); err != nil {
-		redirectSecurity(w, r, "保存失败: "+err.Error(), "")
+		redirectSecurity(w, r, tag, "保存失败: "+err.Error(), "")
 		return
 	}
 	if isNew {
-		redirectSecurity(w, r, "", "已添加规则「"+rule.Name+"」")
+		redirectSecurity(w, r, tag, "", "已添加规则「"+rule.Name+"」")
 	} else {
-		redirectSecurity(w, r, "", "已保存规则「"+rule.Name+"」")
+		redirectSecurity(w, r, tag, "", "已保存规则「"+rule.Name+"」")
 	}
 }
 
 func (a *App) handleSecurityDelete(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	id := strings.TrimSpace(r.FormValue("id"))
+	tag := r.FormValue("tag_filter")
 	s := a.currentStore()
 	if s == nil {
-		redirectSecurity(w, r, "会话已失效，请重新登录", "")
+		redirectSecurity(w, r, tag, "会话已失效，请重新登录", "")
 		return
 	}
 	name := ""
@@ -203,35 +248,36 @@ func (a *App) handleSecurityDelete(w http.ResponseWriter, r *http.Request) {
 		name = rule.Name
 	}
 	if !s.DeleteRule(id) {
-		redirectSecurity(w, r, "未找到该规则", "")
+		redirectSecurity(w, r, tag, "未找到该规则", "")
 		return
 	}
 	if err := s.Save(); err != nil {
-		redirectSecurity(w, r, "保存失败: "+err.Error(), "")
+		redirectSecurity(w, r, tag, "保存失败: "+err.Error(), "")
 		return
 	}
-	redirectSecurity(w, r, "", "已删除规则「"+name+"」")
+	redirectSecurity(w, r, tag, "", "已删除规则「"+name+"」")
 }
 
 func (a *App) handleSecurityMove(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	id := strings.TrimSpace(r.FormValue("id"))
+	tag := r.FormValue("tag_filter")
 	delta := 1
 	if r.FormValue("dir") == "up" {
 		delta = -1
 	}
 	s := a.currentStore()
 	if s == nil {
-		redirectSecurity(w, r, "会话已失效，请重新登录", "")
+		redirectSecurity(w, r, tag, "会话已失效，请重新登录", "")
 		return
 	}
 	if !s.MoveRule(id, delta) {
-		redirectSecurity(w, r, "", "")
+		redirectSecurity(w, r, tag, "", "")
 		return
 	}
 	if err := s.Save(); err != nil {
-		redirectSecurity(w, r, "保存失败: "+err.Error(), "")
+		redirectSecurity(w, r, tag, "保存失败: "+err.Error(), "")
 		return
 	}
-	redirectSecurity(w, r, "", "")
+	redirectSecurity(w, r, tag, "", "")
 }

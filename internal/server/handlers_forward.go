@@ -27,6 +27,7 @@ type ForwardsPage struct {
 	KeyNames    map[string]string
 	Tags        []string
 	SelectedTag string
+	RuleTags    []string
 	Edit        *store.Forward
 	EditTags    string
 	EditListen  string
@@ -87,6 +88,7 @@ func (a *App) handleForwards(w http.ResponseWriter, r *http.Request) {
 		KeyNames:    keyNames,
 		Tags:        tagsOf(data),
 		SelectedTag: tag,
+		RuleTags:    ruleTagsOf(data),
 		Edit:        edit,
 		EditTags:    editTags,
 		EditListen:  editListen,
@@ -145,6 +147,7 @@ func parseForwardForm(r *http.Request) (store.Forward, string) {
 	}
 	pw := r.FormValue("password")
 	keyID := r.FormValue("key_id")
+	securityTag := strings.TrimSpace(r.FormValue("security_tag"))
 	if server != "" {
 		// 走 SSH: 需要远程用户和一种认证方式
 		if _, _, err := net.SplitHostPort(server); err != nil {
@@ -164,16 +167,17 @@ func parseForwardForm(r *http.Request) (store.Forward, string) {
 		user, pw, keyID = "", "", ""
 	}
 	return store.Forward{
-		ID:         strings.TrimSpace(r.FormValue("id")),
-		Name:       name,
-		Tags:       store.ParseTags(r.FormValue("tag")),
-		ListenAddr: listenAddr,
-		LocalPort:  port,
-		TargetAddr: target,
-		ServerAddr: server,
-		User:       user,
-		Password:   pw,
-		KeyID:      keyID,
+		ID:          strings.TrimSpace(r.FormValue("id")),
+		Name:        name,
+		Tags:        store.ParseTags(r.FormValue("tag")),
+		SecurityTag: securityTag,
+		ListenAddr:  listenAddr,
+		LocalPort:   port,
+		TargetAddr:  target,
+		ServerAddr:  server,
+		User:        user,
+		Password:    pw,
+		KeyID:       keyID,
 	}, ""
 }
 

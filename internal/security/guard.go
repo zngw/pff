@@ -10,6 +10,14 @@ import (
 	"github.com/zngw/pff/internal/store"
 )
 
+// Decision 是一次安全规则检查的结果
+type Decision struct {
+	Allowed bool
+	Rule    string // 命中的规则名称, 空表示默认放行
+	Reason  string // 中文说明, 用于访问日志
+	Geo     string // 区域规则查询到的归属地, 如 "中国 / 浙江 / 杭州"
+}
+
 // Guard 依据数据存储中的安全规则判断连接是否放行
 type Guard struct {
 	store *store.Store
@@ -26,27 +34,46 @@ func NewGuard(s *store.Store) *Guard {
 	}
 }
 
-// Allow 判断客户端 IP 能否建立新连接, 返回是否放行以及命中的规则说明.
-// 规则按存储顺序匹配, 命中第一条即生效; 没有任何规则命中时默认放行.
-func (g *Guard) Allow(ip net.IP) (bool, string) {
-	rules := g.store.Snapshot().Rules
-	if len(rules) == 0 {
-		return true, ""
+// Check 判断客户端 IP 能否建立新连接.
+// ruleTag 是转发配置选择的安全规则 Tag: 留空表示不使用任何规则;
+// 非空时只匹配带有该 Tag 的规则, 规则按存储顺序匹配, 命中第一条即生效.
+func (g *Guard) Check(ip net.IP, ruleTag string) Decision {
+	if ruleTag == "" {
+		return Decision{Allowed: true, Reason: "未选择安全规则 Tag, 不使用规则"}
 	}
 	addr, ok := netip.AddrFromSlice(ip)
 	if !ok {
-		return true, ""
+		return Decision{Allowed: true, Reason: "无法识别客户端 IP, 默认放行"}
 	}
 	addr = addr.Unmap()
 
-	for _, r := range rules {
+	var (
+		geoInfo   GeoInfo
+		geoText   string
+		geoLoaded bool
+		geoErr    error
+	)
+
+	for _, r := range g.store.Snapshot().Rules {
+		if !r.HasTag(ruleTag) {
+			continue
+		}
 		switch r.Source {
 		case store.SourceIPv4, store.SourceIPv6:
 			if !matchCIDR(r, addr) {
 				continue
 			}
 		case store.SourceRegion:
-			if !g.matchRegion(r, addr) {
+			if !geoLoaded {
+				geoLoaded = true
+				geoInfo, geoErr = g.geo.Lookup(addr.String())
+				if geoErr != nil {
+					log.Printf("安全规则「%s」查询 IP %s 归属地失败: %v", r.Name, addr, geoErr)
+				} else {
+					geoText = formatGeo(geoInfo)
+				}
+			}
+			if geoErr != nil || !matchRegion(r, geoInfo) {
 				continue
 			}
 		default:
@@ -54,17 +81,17 @@ func (g *Guard) Allow(ip net.IP) (bool, string) {
 		}
 		switch r.Action {
 		case store.RuleDeny:
-			return false, "命中拒绝规则「" + r.Name + "」"
+			return Decision{Allowed: false, Rule: r.Name, Reason: "命中拒绝规则「" + r.Name + "」", Geo: geoText}
 		case store.RuleLimit:
 			if !g.lim.allow(r.ID+"|"+addr.String(), r.RateWindow(), r.Rate) {
-				return false, "触发限频规则「" + r.Name + "」"
+				return Decision{Allowed: false, Rule: r.Name, Reason: "触发限频规则「" + r.Name + "」", Geo: geoText}
 			}
-			return true, "命中限频规则「" + r.Name + "」"
+			return Decision{Allowed: true, Rule: r.Name, Reason: "命中限频规则「" + r.Name + "」", Geo: geoText}
 		default:
-			return true, "命中允许规则「" + r.Name + "」"
+			return Decision{Allowed: true, Rule: r.Name, Reason: "命中允许规则「" + r.Name + "」", Geo: geoText}
 		}
 	}
-	return true, ""
+	return Decision{Allowed: true, Reason: "未命中任何规则, 默认放行"}
 }
 
 // matchCIDR 判断地址是否落在规则的网段内, 并保证 IPv4/IPv6 类型一致
@@ -85,14 +112,8 @@ func matchCIDR(r store.SecurityRule, addr netip.Addr) bool {
 	return p.Contains(addr)
 }
 
-// matchRegion 通过归属地接口查询 IP 区域, 空白项不参与比较.
-// 查询失败时视为不匹配(不因接口故障阻断全部流量), 并记录日志.
-func (g *Guard) matchRegion(r store.SecurityRule, addr netip.Addr) bool {
-	info, err := g.geo.Lookup(addr.String())
-	if err != nil {
-		log.Printf("安全规则「%s」查询 IP %s 归属地失败: %v", r.Name, addr, err)
-		return false
-	}
+// matchRegion 比较规则与归属地, 空白项不参与比较
+func matchRegion(r store.SecurityRule, info GeoInfo) bool {
 	return matchField(r.Country, info.Country) &&
 		matchField(r.Province, info.Province) &&
 		matchField(r.City, info.City)
@@ -105,4 +126,15 @@ func matchField(want, got string) bool {
 		return true
 	}
 	return strings.EqualFold(want, strings.TrimSpace(got))
+}
+
+// formatGeo 把归属地拼成便于日志阅读的文本
+func formatGeo(info GeoInfo) string {
+	parts := make([]string, 0, 3)
+	for _, p := range []string{info.Country, info.Province, info.City} {
+		if p = strings.TrimSpace(p); p != "" {
+			parts = append(parts, p)
+		}
+	}
+	return strings.Join(parts, " / ")
 }

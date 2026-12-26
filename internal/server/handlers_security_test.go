@@ -115,7 +115,8 @@ func TestSecurityRuleSaveAndRender(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	app.handleSecuritySave(rec, securityFormRequest(map[string]string{
-		"name": "仅限本机", "action": store.RuleDeny, "source": store.SourceIPv4, "cidr": "127.0.0.1",
+		"name": "仅限本机", "action": store.RuleDeny, "source": store.SourceIPv4,
+		"cidr": "127.0.0.1", "tag": "web, prod, web",
 	}))
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("保存后应重定向, got %d", rec.Code)
@@ -123,6 +124,9 @@ func TestSecurityRuleSaveAndRender(t *testing.T) {
 	rules := st.Snapshot().Rules
 	if len(rules) != 1 || rules[0].CIDR != "127.0.0.1/32" {
 		t.Fatalf("规则未正确保存: %+v", rules)
+	}
+	if want := []string{"web", "prod"}; strings.Join(rules[0].Tags, ",") != strings.Join(want, ",") {
+		t.Fatalf("规则 Tag = %v, want %v", rules[0].Tags, want)
 	}
 
 	// 重新打开数据文件, 确认规则已持久化
@@ -142,5 +146,17 @@ func TestSecurityRuleSaveAndRender(t *testing.T) {
 	body := pageRec.Body.String()
 	if !strings.Contains(body, "安全规则") || !strings.Contains(body, "仅限本机") {
 		t.Fatal("页面未展示规则内容")
+	}
+
+	// 按 Tag 筛选
+	filtered := httptest.NewRecorder()
+	app.handleSecurity(filtered, httptest.NewRequest(http.MethodGet, "/security?tag=web", nil))
+	if !strings.Contains(filtered.Body.String(), "仅限本机") {
+		t.Fatal("匹配 Tag 的规则应展示")
+	}
+	other := httptest.NewRecorder()
+	app.handleSecurity(other, httptest.NewRequest(http.MethodGet, "/security?tag=other", nil))
+	if strings.Contains(other.Body.String(), "仅限本机") {
+		t.Fatal("不匹配 Tag 的规则不应展示")
 	}
 }

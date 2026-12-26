@@ -6,13 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	glog "github.com/zngw/golib/log"
 
 	"github.com/zngw/pff/internal/security"
 	"github.com/zngw/pff/internal/store"
@@ -218,7 +219,7 @@ func (m *Manager) dialAndListen(f store.Forward) (*ssh.Client, net.Listener, err
 
 // run 负责一条转发的完整生命周期: 运行当前会话, 被动断开后自动重连
 func (m *Manager) run(ctx context.Context, f store.Forward, st *ConnState, client *ssh.Client, ln net.Listener) {
-	err := m.runSession(ctx, st, client, ln, f.TargetAddr)
+	err := m.runSession(ctx, f, st, client, ln)
 	if ctx.Err() != nil {
 		return // 用户主动断开
 	}
@@ -258,7 +259,7 @@ func (m *Manager) run(ctx context.Context, f store.Forward, st *ConnState, clien
 			}
 			m.mu.Unlock()
 
-			err = m.runSession(ctx, st, newClient, newLn, f.TargetAddr)
+			err = m.runSession(ctx, f, st, newClient, newLn)
 			if ctx.Err() != nil {
 				return
 			}
@@ -286,7 +287,7 @@ func (m *Manager) run(ctx context.Context, f store.Forward, st *ConnState, clien
 }
 
 // runSession 运行一次连接: 接受本地连接 + 定期保活, 返回断开原因
-func (m *Manager) runSession(ctx context.Context, st *ConnState, client *ssh.Client, ln net.Listener, target string) error {
+func (m *Manager) runSession(ctx context.Context, f store.Forward, st *ConnState, client *ssh.Client, ln net.Listener) error {
 	errCh := make(chan error, 2)
 
 	go func() {
@@ -296,11 +297,11 @@ func (m *Manager) runSession(ctx context.Context, st *ConnState, client *ssh.Cli
 				errCh <- err
 				return
 			}
-			if !m.allowConn(conn) {
+			if !m.allowConn(conn, f) {
 				_ = conn.Close()
 				continue
 			}
-			go m.handleConn(st, client, conn, target)
+			go m.handleConn(st, client, conn, f.TargetAddr)
 		}
 	}()
 
@@ -334,7 +335,7 @@ func (m *Manager) runSession(ctx context.Context, st *ConnState, client *ssh.Cli
 
 // runLocal 运行本地直接转发, 监听器异常退出时更新状态(无需 SSH 保活/重连)
 func (m *Manager) runLocal(ctx context.Context, f store.Forward, st *ConnState, ln net.Listener) {
-	err := m.acceptLocal(st, ln, f.TargetAddr)
+	err := m.acceptLocal(f, st, ln)
 	if ctx.Err() != nil {
 		return // 用户主动断开
 	}
@@ -346,22 +347,22 @@ func (m *Manager) runLocal(ctx context.Context, f store.Forward, st *ConnState, 
 	m.mu.Unlock()
 }
 
-func (m *Manager) acceptLocal(st *ConnState, ln net.Listener, target string) error {
+func (m *Manager) acceptLocal(f store.Forward, st *ConnState, ln net.Listener) error {
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			return err
 		}
-		if !m.allowConn(conn) {
+		if !m.allowConn(conn, f) {
 			_ = conn.Close()
 			continue
 		}
-		go m.handleLocalConn(st, conn, target)
+		go m.handleLocalConn(st, conn, f.TargetAddr)
 	}
 }
 
-// allowConn 按安全规则检查入站连接, 不通过时由调用方关闭连接
-func (m *Manager) allowConn(conn net.Conn) bool {
+// allowConn 按转发选择的安全规则 Tag 检查入站连接, 并记录访问日志
+func (m *Manager) allowConn(conn net.Conn, f store.Forward) bool {
 	if m.guard == nil {
 		return true
 	}
@@ -373,11 +374,17 @@ func (m *Manager) allowConn(conn net.Conn) bool {
 	if ip == nil {
 		return true
 	}
-	ok, reason := m.guard.Allow(ip)
-	if !ok {
-		log.Printf("已拦截来自 %s 的连接: %s", conn.RemoteAddr(), reason)
+	d := m.guard.Check(ip, f.SecurityTag)
+	detail := d.Reason
+	if d.Geo != "" {
+		detail += "（归属地: " + d.Geo + "）"
 	}
-	return ok
+	if d.Allowed {
+		glog.Info("访问放行 %s -> %s:%d => %s 转发「%s」: %s", host, f.ListenHost(), f.LocalPort, f.TargetAddr, f.Name, detail)
+	} else {
+		glog.Warn("访问拦截 %s -> %s:%d => %s 转发「%s」: %s", host, f.ListenHost(), f.LocalPort, f.TargetAddr, f.Name, detail)
+	}
+	return d.Allowed
 }
 
 // handleLocalConn 把一个本地连接直接转发到目标地址
