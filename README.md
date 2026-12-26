@@ -2,6 +2,8 @@
 
 端口转发防火墙（pff）是一个简单的端口转发管理工具，把 SSH 隧道和本地直接转发集合到一个 Web 页面里，支持增删改查管理所有转发渠道。
 
+项目主页：<https://github.com/zngw/pff>，发布页：<https://github.com/zngw/pff/releases>。
+
 ## 特性
 
 - 转发列表：名字 / Tag（支持多个，英文逗号分隔） / 本地监听地址（`127.0.0.1` 或 `0.0.0.0`） / 本地端口 / 远程地址端口 / 远程服务器 / 用户 / 密码或密钥（二选一）/ 实时状态，支持增删改查、勾选批量连接/断开、按 Tag 筛选（命中任一标签）
@@ -9,6 +11,7 @@
 - 密钥管理：集中管理 SSH 私钥，转发配置直接引用
 - 安全规则：对所有转发端口的入站连接按顺序匹配，支持允许、拒绝、限频；来源支持 IPv4/IPv6 网段，以及按国家/省/城市匹配的区域规则；规则支持多个 Tag，转发列表通过「安全规则 Tag」选择要应用的规则
 - 访问日志：转发端口的每次放行/拦截都会记录客户端 IP、监听端口、目标地址、转发表名和命中的规则，使用 `github.com/zngw/golib/log` 写入日志文件
+- 版本与更新提示：页面（含登录页）显示当前版本和 GitHub 链接；发现 GitHub Releases 有新版本时显示「发现新版本 vX.Y.Z」提示
 - 密码设置：修改密码、修改密码提示
 - 无数据库：全部数据（密码提示 + 密钥 + 转发配置）JSON 序列化后用 **AES-256-GCM** 加密保存为二进制文件
 - 密码即密钥：登录密码经 PBKDF2 派生加密密钥，密码错误无法解密；忘记密码只能重置数据
@@ -25,6 +28,26 @@ go run ./cmd/pff -addr 127.0.0.1:8080 -data pff.dat -log pff.log
 - `-log`：访问日志文件路径，默认当前目录下的 `pff.log`；填 `console` 输出到终端。日志按天轮转，保留 30 天
 
 首次打开在登录页设置密码；之后每次打开输入密码解锁。所有转发连接保存在内存中，程序重启后需要重新点击连接。
+
+## 版本与更新提示
+
+- 页面右上角（登录页在底部）显示当前版本号，点击标题或版本号进入 GitHub 项目主页 <https://github.com/zngw/pff>
+- 页面加载后异步请求 `/api/version` 检查 GitHub 最新 Release，发现新版本时显示「发现新版本 vX.Y.Z」徽标，点击进入对应的发布页
+- 检查结果在内存中缓存：成功 1 小时、失败 10 分钟；无法访问 GitHub 时静默忽略，不影响正常使用
+- 版本号在编译时通过 `-ldflags "-X main.version=..."` 注入，未注入时显示 `dev`，此时不比较版本、不提示更新
+
+## 构建
+
+```powershell
+.\build.ps1                     # 默认版本 v1.0.0
+.\build.ps1 -Version v1.1.0     # 自定义版本
+```
+
+输出到 `bin/`：`windows/amd64`、`windows/arm64`、`linux/amd64`、`linux/arm`（GOARM=7）。手动构建时同样需要注入版本号：
+
+```bash
+go build -buildvcs=false -trimpath -ldflags "-s -w -X main.version=v1.0.0" -o pff ./cmd/pff
+```
 
 ## 安装为系统服务
 
@@ -94,6 +117,7 @@ sudo ./pff -s uninstall
 
 ```
 pff/
+├── build.ps1                    # 交叉编译四个平台并注入版本号
 ├── cmd/
 │   └── pff/
 │       └── main.go              # 入口：解析 -addr/-data/-log，处理 -s 服务安装/卸载/重启，初始化日志并调用 server.Run
@@ -110,22 +134,25 @@ pff/
 │   │   ├── guard.go             # 安全规则匹配（IPv4/IPv6/区域）
 │   │   ├── geo.go               # 归属地查询与缓存
 │   │   └── ratelimit.go         # 限频计数
+│   ├── version/
+│   │   └── version.go           # 语义化版本号比较（判断是否有新版本）
 │   └── server/
 │       ├── embed.go             # go:embed 模板与静态资源
 │       ├── server.go            # Run：路由、HTTP 服务、优雅关闭
 │       ├── app.go               # App 状态、会话、鉴权、模板渲染
+│       ├── update.go            # 当前版本、/api/version 与 GitHub 更新检查
 │       ├── handlers_auth.go     # 登录/退出/重置
 │       ├── handlers_forward.go  # 转发 CRUD/连接/批量
 │       ├── handlers_security.go # 安全规则 CRUD
 │       ├── handlers_key.go      # 密钥管理
 │       ├── handlers_password.go # 密码设置
 │       ├── api.go               # /api/status JSON
-│       ├── templates/           # 页面模板（登录/转发/安全规则/密钥/密码）
+│       ├── templates/           # 页面模板（登录/转发/安全规则/密钥/密码，version.html 为更新提示脚本）
 │       └── static/style.css     # 样式
 └── README.md
 ```
 
-包依赖关系：`cmd/pff` → `server` → `store` → `crypto`，`server` → `forward` → `security` → `store`，单向无循环。
+包依赖关系：`cmd/pff` → `server` → `store` → `crypto`，`server` → `forward` → `security` → `store`，`server` → `version`，单向无循环。
 
 ## 数据文件
 

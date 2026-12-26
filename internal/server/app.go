@@ -43,11 +43,11 @@ func NewApp(dataPath string, funcs template.FuncMap) *App {
 		dataPath: dataPath,
 		sessions: map[string]time.Time{},
 		tmpls: map[string]*template.Template{
-			"login":    mk("templates/login.html"),
-			"forwards": mk("templates/layout.html", "templates/forwards.html"),
-			"security": mk("templates/layout.html", "templates/security.html"),
-			"keys":     mk("templates/layout.html", "templates/keys.html"),
-			"password": mk("templates/layout.html", "templates/password.html"),
+			"login":    mk("templates/login.html", "templates/version.html"),
+			"forwards": mk("templates/layout.html", "templates/version.html", "templates/forwards.html"),
+			"security": mk("templates/layout.html", "templates/version.html", "templates/security.html"),
+			"keys":     mk("templates/layout.html", "templates/version.html", "templates/keys.html"),
+			"password": mk("templates/layout.html", "templates/version.html", "templates/password.html"),
 		},
 	}
 }
@@ -182,6 +182,9 @@ func templateFuncs() template.FuncMap {
 		"urlquery": url.QueryEscape,
 		"add1":     func(i int) int { return i + 1 },
 		"sub1":     func(i int) int { return i - 1 },
+		"version":  func() string { return Version },
+		"repo":     func() string { return githubHome },
+		"releases": func() string { return githubReleases },
 		"statusText": func(s string) string {
 			switch s {
 			case "connected":

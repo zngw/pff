@@ -25,7 +25,7 @@ func Run(ctx context.Context, addr, dataPath string) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("端口转发防火墙已启动: http://%s (数据文件: %s)", addr, dataPath)
+		log.Printf("端口转发防火墙 %s 已启动: http://%s (数据文件: %s)", Version, addr, dataPath)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			errCh <- err
 		}
@@ -69,6 +69,8 @@ func newMux(app *App) (*http.ServeMux, error) {
 	mux.HandleFunc("POST /logout", app.handleLogout)
 	mux.HandleFunc("POST /reset", app.handleReset)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
+	// 版本与更新检查: 无需登录, 登录页也会显示版本与更新提示
+	mux.HandleFunc("GET /api/version", handleVersion)
 
 	mux.HandleFunc("GET /{$}", app.requireAuth(app.handleForwards))
 	mux.HandleFunc("POST /forward/save", app.requireAuth(app.handleForwardSave))

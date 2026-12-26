@@ -10,7 +10,7 @@
 </head>
 <body class="login-body">
 <div class="login-card">
-  <h1>端口转发防火墙</h1>
+  <h1><a href="{{repo}}" target="_blank" rel="noopener" title="GitHub 项目主页">端口转发防火墙</a></h1>
   {{if eq .Mode "setup"}}
   <p class="desc">首次使用，请设置一个密码。该密码用于加密本地数据文件，请牢记；忘记密码只能重置数据。</p>
   {{else}}
@@ -25,7 +25,13 @@
   <form method="post" action="/reset" class="reset" onsubmit="return confirm('确定要清空并重置所有数据吗？此操作不可恢复！')">
     <button type="submit" class="danger">重置数据</button>
   </form>
+  <p class="login-foot">
+    <a href="{{repo}}" target="_blank" rel="noopener">GitHub</a>
+    <span>{{version}}</span>
+    <a id="updateBadge" class="update-badge" href="{{releases}}" target="_blank" rel="noopener" hidden>发现新版本</a>
+  </p>
 </div>
+{{template "version" .}}
 </body>
 </html>
 {{end}}

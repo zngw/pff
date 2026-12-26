@@ -10,18 +10,21 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">端口转发防火墙</div>
+  <a class="brand" href="{{repo}}" target="_blank" rel="noopener" title="GitHub 项目主页">端口转发防火墙</a>
   <nav>
     <a href="/" class="{{if eq .Active "forwards"}}active{{end}}">转发列表</a>
     <a href="/security" class="{{if eq .Active "security"}}active{{end}}">安全规则</a>
     <a href="/keys" class="{{if eq .Active "keys"}}active{{end}}">密钥管理</a>
     <a href="/password" class="{{if eq .Active "password"}}active{{end}}">密码设置</a>
   </nav>
+  <a class="version" href="{{repo}}" target="_blank" rel="noopener" title="GitHub 项目主页">{{version}}</a>
+  <a id="updateBadge" class="update-badge" href="{{releases}}" target="_blank" rel="noopener" hidden>发现新版本</a>
   <form method="post" action="/logout" class="logout"><button type="submit">退出登录</button></form>
 </header>
 <main>
 {{template "content" .}}
 </main>
+{{template "version" .}}
 </body>
 </html>
 {{end}}

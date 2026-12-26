@@ -23,6 +23,9 @@ import (
 // 系统服务名, 安装/卸载/重启都使用该名称
 const serviceName = "pff"
 
+// version 版本号, 编译时通过 -ldflags "-X main.version=v1.0.0" 注入
+var version = "dev"
+
 var (
 	addr     = flag.String("addr", "127.0.0.1:8080", "HTTP 监听地址")
 	dataPath = flag.String("data", "pff.dat", "加密数据文件路径")
@@ -32,6 +35,7 @@ var (
 
 func main() {
 	flag.Parse()
+	server.Version = version
 
 	switch *mode {
 	case "":
@@ -165,7 +169,7 @@ func installService() {
 		fmt.Printf("启动 pff 服务失败: %v\n", err)
 		return
 	}
-	fmt.Printf("安装并启动 pff 服务成功, 请访问 http://%s\n", displayAddr(*addr))
+	fmt.Printf("安装并启动 pff %s 服务成功, 请访问 http://%s\n", version, displayAddr(*addr))
 
 	if service.ChosenSystem().String() == "unix-systemv" {
 		if _, err := exec.Command("/etc/init.d/"+serviceName, "enable").Output(); err != nil {

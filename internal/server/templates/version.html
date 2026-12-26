@@ -1,0 +1,18 @@
+{{define "version"}}
+<script>
+(function () {
+  var badge = document.getElementById("updateBadge");
+  if (!badge || !window.fetch) return;
+  // 页面加载后异步检查 GitHub 是否有新版本, 失败时静默隐藏, 不影响使用
+  fetch("/api/version", { headers: { "Accept": "application/json" } })
+    .then(function (resp) { return resp.ok ? resp.json() : null; })
+    .then(function (info) {
+      if (!info || !info.hasUpdate || !info.latest) return;
+      badge.textContent = "发现新版本 " + info.latest;
+      if (info.url) badge.href = info.url;
+      badge.hidden = false;
+    })
+    .catch(function () {});
+})();
+</script>
+{{end}}
