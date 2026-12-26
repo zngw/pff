@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/zngw/ssht/internal/store"
+	"github.com/zngw/pff/internal/store"
 )
 
 // 保活与自动重连参数(变量形式便于测试调整)

@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/zngw/ssht/internal/crypto"
+	"github.com/zngw/pff/internal/crypto"
 )
 
 func TestParseTags(t *testing.T) {

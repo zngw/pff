@@ -13,10 +13,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zngw/ssht/internal/crypto"
+	"github.com/zngw/pff/internal/crypto"
 )
 
-// 文件布局: 魔数 "SSHTFDAT1" || salt(16) || nonce(12) || AES-GCM 密文
+// 文件布局: 魔数 || salt(16) || nonce(12) || AES-GCM 密文
+// 魔数保持旧值, 以兼容此前 ssht 版本创建的数据文件
 const fileMagic = "SSHTFDAT1"
 
 // ErrWrongPassword 密码错误或数据文件损坏时返回

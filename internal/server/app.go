@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zngw/ssht/internal/forward"
-	"github.com/zngw/ssht/internal/store"
+	"github.com/zngw/pff/internal/forward"
+	"github.com/zngw/pff/internal/store"
 )
 
 func fileExists(path string) bool {
@@ -21,7 +21,7 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
-const sessionCookie = "ssht_sid"
+const sessionCookie = "pff_sid"
 const sessionTTL = 30 * 24 * time.Hour // 记住登录 30 天, 访问时自动续期
 
 // App 保存全局运行时状态: 当前解锁的数据、转发管理器、会话

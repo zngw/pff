@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/zngw/ssht/internal/store"
+	"github.com/zngw/pff/internal/store"
 )
 
 // testSSHServer 是最小的 SSH 服务端, 仅用于测试连接/保活/重连

@@ -1,4 +1,4 @@
-module github.com/zngw/ssht
+module github.com/zngw/pff
 
 go 1.26.2
 

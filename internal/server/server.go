@@ -48,7 +48,7 @@ func Run(addr, dataPath string) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("SSH 端口转发管理已启动: http://%s (数据文件: %s)", addr, dataPath)
+		log.Printf("端口转发防火墙已启动: http://%s (数据文件: %s)", addr, dataPath)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			errCh <- err
 		}

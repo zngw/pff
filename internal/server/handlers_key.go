@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/zngw/ssht/internal/store"
+	"github.com/zngw/pff/internal/store"
 )
 
 type KeyView struct {

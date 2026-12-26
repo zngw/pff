@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zngw/ssht/internal/store"
+	"github.com/zngw/pff/internal/store"
 )
 
 // TestTagsOfMultiple 多条转发的标签应合并去重, 并兼容旧版单标签字段

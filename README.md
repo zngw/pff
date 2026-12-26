@@ -1,6 +1,6 @@
-# SSH 端口转发管理系统
+# 端口转发防火墙（pff）
 
-一个简单的 SSH 端口转发管理工具，把 `ssh -N -L` 命令集合到一个 Web 页面里，支持增删改查管理所有转发渠道。
+端口转发防火墙（pff）是一个简单的端口转发管理工具，把 SSH 隧道和本地直接转发集合到一个 Web 页面里，支持增删改查管理所有转发渠道。
 
 ## 特性
 
@@ -15,11 +15,13 @@
 ## 运行
 
 ```bash
-go run ./cmd/ssht -addr 127.0.0.1:8080 -data ssht.dat
+go run ./cmd/pff -addr 127.0.0.1:8080 -data pff.dat
 ```
 
 - `-addr`：HTTP 监听地址，默认 `127.0.0.1:8080`
-- `-data`：加密数据文件路径，默认当前目录下的 `ssht.dat`
+- `-data`：加密数据文件路径，默认当前目录下的 `pff.dat`
+
+> 从旧版 `ssht` 升级：数据格式未变。若当前目录只有 `ssht.dat`、没有 `pff.dat`，程序会自动继续使用 `ssht.dat`。
 
 首次打开在登录页设置密码；之后每次打开输入密码解锁。所有转发连接保存在内存中，程序重启后需要重新点击连接。
 
@@ -43,9 +45,9 @@ go run ./cmd/ssht -addr 127.0.0.1:8080 -data ssht.dat
 ## 目录结构
 
 ```
-ssht/
+pff/
 ├── cmd/
-│   └── ssht/
+│   └── pff/
 │       └── main.go              # 入口：解析 -addr/-data，调用 server.Run
 ├── internal/
 │   ├── crypto/
@@ -70,7 +72,7 @@ ssht/
 └── README.md
 ```
 
-包依赖关系：`cmd/ssht` → `server` → `store` → `crypto`，`server` → `forward` → `store`，单向无循环。
+包依赖关系：`cmd/pff` → `server` → `store` → `crypto`，`server` → `forward` → `store`，单向无循环。
 
 ## 数据文件
 

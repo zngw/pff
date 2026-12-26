@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zngw/ssht/internal/store"
+	"github.com/zngw/pff/internal/store"
 )
 
 // TestReloginKeepsManager 会话过期后重新登录, 不能重建管理器(否则会断开所有转发连接)
