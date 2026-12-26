@@ -3,6 +3,7 @@ module github.com/zngw/pff
 go 1.26.2
 
 require (
+	github.com/kardianos/service v1.3.0
 	github.com/zngw/golib v1.4.8
 	golang.org/x/crypto v0.59.0
 )

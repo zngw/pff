@@ -5,15 +5,12 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
-	"os"
-	"os/signal"
 	"strconv"
-	"syscall"
 	"time"
 )
 
-// Run 启动 HTTP 服务并阻塞, 直到服务出错或收到退出信号
-func Run(addr, dataPath string) error {
+// Run 启动 HTTP 服务并阻塞, 直到服务出错或 ctx 被取消
+func Run(ctx context.Context, addr, dataPath string) error {
 	app := NewApp(dataPath, templateFuncs())
 	mux, err := newMux(app)
 	if err != nil {
@@ -34,16 +31,14 @@ func Run(addr, dataPath string) error {
 		}
 	}()
 
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	select {
 	case err := <-errCh:
 		return err
-	case <-stop:
+	case <-ctx.Done():
 		log.Println("正在关闭...")
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = srv.Shutdown(ctx)
+		_ = srv.Shutdown(shutdownCtx)
 		app.stopAll()
 		log.Println("已退出")
 		return nil

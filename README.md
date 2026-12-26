@@ -26,6 +26,28 @@ go run ./cmd/pff -addr 127.0.0.1:8080 -data pff.dat -log pff.log
 
 首次打开在登录页设置密码；之后每次打开输入密码解锁。所有转发连接保存在内存中，程序重启后需要重新点击连接。
 
+## 安装为系统服务
+
+程序内置服务管理，无需 WinSW 等外部工具：
+
+```bash
+# Windows（以管理员身份运行）
+pff.exe -s install -addr 127.0.0.1:8055 -data pff.dat -log pff.log
+pff.exe -s restart
+pff.exe -s uninstall
+
+# Linux（root）
+sudo ./pff -s install -addr 127.0.0.1:8055 -data pff.dat -log pff.log
+sudo ./pff -s uninstall
+```
+
+- `-s install`：把当前程序安装为名为 `pff` 的系统服务并立即启动；Windows 为自动（延迟启动），Linux 使用 systemd，OpenWrt 等 SysV 系统会生成 init 脚本
+- `-s uninstall`：停止并卸载服务
+- `-s restart`：服务在运行时重启，已停止时启动
+- 安装时会把 `-addr`、`-data`、`-log` 一并写入服务启动参数，**数据文件和日志会转成绝对路径**，工作目录为执行安装命令时的当前目录
+- 服务启动后由程序自动以服务模式运行；在终端前台运行仍是原来的行为，按 `Ctrl+C` 优雅退出
+- 已安装过服务时再次 `-s install` 会提示，需先 `-s uninstall`
+
 ## 登录会话
 
 - 登录状态默认记住 **30 天**，期间每次访问页面或接口都会自动续期，长期挂着页面不会掉回登录页
@@ -72,7 +94,7 @@ go run ./cmd/pff -addr 127.0.0.1:8080 -data pff.dat -log pff.log
 pff/
 ├── cmd/
 │   └── pff/
-│       └── main.go              # 入口：解析 -addr/-data/-log，初始化访问日志并调用 server.Run
+│       └── main.go              # 入口：解析 -addr/-data/-log，处理 -s 服务安装/卸载/重启，初始化日志并调用 server.Run
 ├── internal/
 │   ├── crypto/
 │   │   └── crypto.go            # PBKDF2 密钥派生 + AES-256-GCM 加解密
