@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/zngw/pff/internal/security"
 	"github.com/zngw/pff/internal/store"
 )
 
@@ -49,12 +51,13 @@ type StatusItem struct {
 type Manager struct {
 	mu     sync.Mutex
 	store  *store.Store
+	guard  *security.Guard
 	states map[string]*ConnState
 }
 
 // NewManager 绑定数据存储创建转发管理器
 func NewManager(s *store.Store) *Manager {
-	return &Manager{store: s, states: make(map[string]*ConnState)}
+	return &Manager{store: s, guard: security.NewGuard(s), states: make(map[string]*ConnState)}
 }
 
 // State 返回某条转发的当前状态快照
@@ -293,6 +296,10 @@ func (m *Manager) runSession(ctx context.Context, st *ConnState, client *ssh.Cli
 				errCh <- err
 				return
 			}
+			if !m.allowConn(conn) {
+				_ = conn.Close()
+				continue
+			}
 			go m.handleConn(st, client, conn, target)
 		}
 	}()
@@ -345,8 +352,32 @@ func (m *Manager) acceptLocal(st *ConnState, ln net.Listener, target string) err
 		if err != nil {
 			return err
 		}
+		if !m.allowConn(conn) {
+			_ = conn.Close()
+			continue
+		}
 		go m.handleLocalConn(st, conn, target)
 	}
+}
+
+// allowConn 按安全规则检查入站连接, 不通过时由调用方关闭连接
+func (m *Manager) allowConn(conn net.Conn) bool {
+	if m.guard == nil {
+		return true
+	}
+	host, _, err := net.SplitHostPort(conn.RemoteAddr().String())
+	if err != nil {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return true
+	}
+	ok, reason := m.guard.Allow(ip)
+	if !ok {
+		log.Printf("已拦截来自 %s 的连接: %s", conn.RemoteAddr(), reason)
+	}
+	return ok
 }
 
 // handleLocalConn 把一个本地连接直接转发到目标地址

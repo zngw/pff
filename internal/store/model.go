@@ -1,6 +1,10 @@
 package store
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+	"time"
+)
 
 // KeyEntry 是受管理的 SSH 私钥，供转发配置引用
 type KeyEntry struct {
@@ -104,11 +108,161 @@ func (f *Forward) NormalizeListen() {
 	}
 }
 
+// 安全规则的动作
+const (
+	RuleAllow = "allow" // 允许(命中后放行, 不再匹配后续规则)
+	RuleDeny  = "deny"  // 拒绝
+	RuleLimit = "limit" // 限频(超过频率后拒绝)
+)
+
+// 安全规则的访问来源类型
+const (
+	SourceIPv4   = "ipv4"   // IPv4 网段, 如 0.0.0.0/0
+	SourceIPv6   = "ipv6"   // IPv6 网段, 如 2001:db8:1428:57ab::/128
+	SourceRegion = "region" // 区域: 国家/省/市, 空白项不判断
+)
+
+// 限频单位
+const (
+	RateSecond = "second"
+	RateMinute = "minute"
+	RateHour   = "hour"
+)
+
+// SecurityRule 是一条针对转发端口入站连接的安全规则, 按存储顺序依次匹配
+type SecurityRule struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Action string `json:"action"` // allow / deny / limit
+	Source string `json:"source"` // ipv4 / ipv6 / region
+	// CIDR 是 IPv4/IPv6 网段, 单 IP 会补全为 /32 或 /128
+	CIDR string `json:"cidr,omitempty"`
+	// 区域规则的国家/省/市, 留空的项不参与判断
+	Country  string `json:"country,omitempty"`
+	Province string `json:"province,omitempty"`
+	City     string `json:"city,omitempty"`
+	// 限频次数与单位, 仅 Action 为 limit 时有效
+	Rate     int    `json:"rate,omitempty"`
+	RateUnit string `json:"rate_unit,omitempty"`
+}
+
+// RateWindow 返回限频规则的时间窗口, 非法单位按每分钟处理
+func (r SecurityRule) RateWindow() time.Duration {
+	switch r.RateUnit {
+	case RateSecond:
+		return time.Second
+	case RateHour:
+		return time.Hour
+	default:
+		return time.Minute
+	}
+}
+
+// ActionText 返回动作的中文名称
+func (r SecurityRule) ActionText() string {
+	switch r.Action {
+	case RuleDeny:
+		return "拒绝"
+	case RuleLimit:
+		return "限频"
+	default:
+		return "允许"
+	}
+}
+
+// SourceText 返回访问来源的中文名称
+func (r SecurityRule) SourceText() string {
+	switch r.Source {
+	case SourceIPv4:
+		return "IPv4"
+	case SourceIPv6:
+		return "IPv6"
+	case SourceRegion:
+		return "区域"
+	default:
+		return r.Source
+	}
+}
+
+// MatchText 返回规则的匹配条件文本
+func (r SecurityRule) MatchText() string {
+	switch r.Source {
+	case SourceIPv4, SourceIPv6:
+		return r.CIDR
+	case SourceRegion:
+		parts := make([]string, 0, 3)
+		for _, p := range []string{r.Country, r.Province, r.City} {
+			if p != "" {
+				parts = append(parts, p)
+			}
+		}
+		if len(parts) == 0 {
+			return "未设置"
+		}
+		return strings.Join(parts, " / ")
+	default:
+		return ""
+	}
+}
+
+// RateText 返回限频描述的展示文本
+func (r SecurityRule) RateText() string {
+	if r.Action != RuleLimit {
+		return ""
+	}
+	unit := "分钟"
+	switch r.RateUnit {
+	case RateSecond:
+		unit = "秒"
+	case RateHour:
+		unit = "小时"
+	}
+	return strconv.Itoa(r.Rate) + " 次/" + unit
+}
+
+// Normalize 清洗规则字段并纠正常见非法值, 用于读取旧数据与保存前
+func (r *SecurityRule) Normalize() {
+	r.ID = strings.TrimSpace(r.ID)
+	r.Name = strings.TrimSpace(r.Name)
+	r.CIDR = strings.TrimSpace(r.CIDR)
+	r.Country = strings.TrimSpace(r.Country)
+	r.Province = strings.TrimSpace(r.Province)
+	r.City = strings.TrimSpace(r.City)
+	switch r.Action {
+	case RuleAllow, RuleDeny, RuleLimit:
+	default:
+		r.Action = RuleAllow
+	}
+	switch r.Source {
+	case SourceIPv4, SourceIPv6, SourceRegion:
+	default:
+		r.Source = SourceIPv4
+	}
+	if r.Source == SourceRegion {
+		r.CIDR = ""
+	} else {
+		r.Country, r.Province, r.City = "", "", ""
+	}
+	if r.Action == RuleLimit {
+		if r.Rate < 1 {
+			r.Rate = 60
+		}
+		switch r.RateUnit {
+		case RateSecond, RateMinute, RateHour:
+		default:
+			r.RateUnit = RateMinute
+		}
+	} else {
+		r.Rate, r.RateUnit = 0, ""
+	}
+}
+
 // StoreData 是加密存储到磁盘的完整数据
 type StoreData struct {
-	Hint     string     `json:"hint"`
-	Keys     []KeyEntry `json:"keys"`
-	Forwards []Forward  `json:"forwards"`
+	Hint     string         `json:"hint"`
+	Keys     []KeyEntry     `json:"keys"`
+	Forwards []Forward      `json:"forwards"`
+	Rules    []SecurityRule `json:"rules"`
 }
 
 // normalize 把旧版单标签迁移到 Tags, 并清洗空白与重复标签
@@ -116,6 +270,9 @@ func (d *StoreData) normalize() {
 	for i := range d.Forwards {
 		d.Forwards[i].NormalizeTags()
 		d.Forwards[i].NormalizeListen()
+	}
+	for i := range d.Rules {
+		d.Rules[i].Normalize()
 	}
 }
 

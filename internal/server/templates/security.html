@@ -1,0 +1,85 @@
+{{define "content"}}
+<div class="page-head">
+  <h2>安全规则</h2>
+</div>
+<p class="desc">规则按列表从上到下依次匹配，命中第一条即按该规则处理，没有规则命中时默认放行。规则作用于所有转发端口（SSH 隧道与本地直接转发）的新连接。</p>
+
+{{if .Message}}<div class="alert ok">{{.Message}}</div>{{end}}
+{{if .Error}}<div class="alert error">{{.Error}}</div>{{end}}
+
+<div class="panel">
+  <h3>{{if .Edit}}编辑规则{{else}}添加规则{{end}}</h3>
+  <form method="post" action="/security/save" class="grid-form" autocomplete="off">
+    {{if .Edit}}<input type="hidden" name="id" value="{{.Edit.ID}}">{{end}}
+    <label>名称<input name="name" value="{{if .Edit}}{{.Edit.Name}}{{end}}" placeholder="如：仅限公司网络" required></label>
+    <label>动作<select name="action" id="ruleAction" onchange="syncRuleFields()">
+      <option value="allow" {{if and .Edit (eq .Edit.Action "allow")}}selected{{end}}>允许</option>
+      <option value="deny" {{if and .Edit (eq .Edit.Action "deny")}}selected{{end}}>拒绝</option>
+      <option value="limit" {{if and .Edit (eq .Edit.Action "limit")}}selected{{end}}>限频</option>
+    </select></label>
+    <label>访问来源<select name="source" id="ruleSource" onchange="syncRuleFields()">
+      <option value="ipv4" {{if and .Edit (eq .Edit.Source "ipv4")}}selected{{end}}>IPv4 网段</option>
+      <option value="ipv6" {{if and .Edit (eq .Edit.Source "ipv6")}}selected{{end}}>IPv6 网段</option>
+      <option value="region" {{if and .Edit (eq .Edit.Source "region")}}selected{{end}}>区域（国家/省/市）</option>
+    </select></label>
+    <label id="cidrField">IP 网段<input name="cidr" value="{{if .Edit}}{{.Edit.CIDR}}{{end}}" placeholder="如 0.0.0.0/0 或 2001:0DB8:1428:57ab::/128"></label>
+    <label id="countryField">国家<input name="country" value="{{if .Edit}}{{.Edit.Country}}{{end}}" placeholder="如 中国，留空不判断"></label>
+    <label id="provinceField">省份<input name="province" value="{{if .Edit}}{{.Edit.Province}}{{end}}" placeholder="如 浙江，留空不判断"></label>
+    <label id="cityField">城市<input name="city" value="{{if .Edit}}{{.Edit.City}}{{end}}" placeholder="如 杭州，留空不判断"></label>
+    <label id="rateField">限频次数<input name="rate" type="number" min="1" max="1000000" value="{{if .Edit}}{{.Edit.Rate}}{{end}}" placeholder="如 60"></label>
+    <label id="unitField">频率单位<select name="rate_unit">
+      <option value="second" {{if and .Edit (eq .Edit.RateUnit "second")}}selected{{end}}>次/秒</option>
+      <option value="minute" {{if and .Edit (eq .Edit.RateUnit "minute")}}selected{{end}}>次/分钟</option>
+      <option value="hour" {{if and .Edit (eq .Edit.RateUnit "hour")}}selected{{end}}>次/小时</option>
+    </select></label>
+    <p class="form-hint">IPv4/IPv6 不写掩码时按单个 IP（/32 或 /128）处理。区域规则通过 https://ip.zengwu.com.cn 查询客户端归属地，国家、省份、城市留空的项不参与判断；归属地接口异常时区域规则不会命中。</p>
+    <div class="form-actions">
+      <button type="submit" class="primary">{{if .Edit}}保存修改{{else}}添加{{end}}</button>
+      {{if .Edit}}<a class="btn" href="/security">取消</a>{{end}}
+    </div>
+  </form>
+</div>
+
+<div class="panel">
+  <div class="list-head"><h3>规则列表 ({{len .Rules}})</h3></div>
+  <table class="tbl">
+    <thead><tr><th style="width:48px">顺序</th><th>名称</th><th>动作</th><th>来源</th><th>匹配条件</th><th>频率</th><th>操作</th></tr></thead>
+    <tbody>
+    {{range $i, $r := .Rules}}
+    <tr>
+      <td>{{add1 $i}}</td>
+      <td>{{$r.Name}}</td>
+      <td>{{$r.ActionText}}</td>
+      <td>{{$r.SourceText}}</td>
+      <td>{{$r.MatchText}}</td>
+      <td>{{if $r.RateText}}{{$r.RateText}}{{else}}<span class="muted">-</span>{{end}}</td>
+      <td class="ops">
+        <form method="post" action="/security/move" class="inline"><input type="hidden" name="id" value="{{$r.ID}}"><input type="hidden" name="dir" value="up"><button {{if eq $i 0}}disabled{{end}}>上移</button></form>
+        <form method="post" action="/security/move" class="inline"><input type="hidden" name="id" value="{{$r.ID}}"><input type="hidden" name="dir" value="down"><button {{if eq $i (sub1 (len $.Rules))}}disabled{{end}}>下移</button></form>
+        <a class="btn" href="/security?edit={{$r.ID}}">编辑</a>
+        <form method="post" action="/security/delete" class="inline" onsubmit="return confirm('确定删除规则「{{$r.Name}}」吗？')"><input type="hidden" name="id" value="{{$r.ID}}"><button class="danger">删除</button></form>
+      </td>
+    </tr>
+    {{else}}
+    <tr><td colspan="7" class="empty">暂无安全规则，所有转发端口默认放行</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+</div>
+
+<script>
+function syncRuleFields(){
+  var action=document.getElementById('ruleAction').value;
+  var source=document.getElementById('ruleSource').value;
+  var isIP=source==='ipv4'||source==='ipv6';
+  var isLimit=action==='limit';
+  document.getElementById('cidrField').style.display=isIP?'':'none';
+  document.getElementById('countryField').style.display=isIP?'none':'';
+  document.getElementById('provinceField').style.display=isIP?'none':'';
+  document.getElementById('cityField').style.display=isIP?'none':'';
+  document.getElementById('rateField').style.display=isLimit?'':'none';
+  document.getElementById('unitField').style.display=isLimit?'':'none';
+}
+syncRuleFields();
+</script>
+{{end}}

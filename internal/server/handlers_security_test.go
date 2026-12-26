@@ -1,0 +1,146 @@
+package server
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/zngw/pff/internal/store"
+)
+
+func securityFormRequest(values map[string]string) *http.Request {
+	form := url.Values{}
+	for k, v := range values {
+		form.Set(k, v)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/security/save", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return req
+}
+
+// TestParseSecurityRuleFormCIDR 网段校验与规范化
+func TestParseSecurityRuleFormCIDR(t *testing.T) {
+	cases := []struct {
+		name       string
+		source     string
+		cidr       string
+		wantCIDR   string
+		wantErrSub string
+	}{
+		{"IPv4 全网", store.SourceIPv4, "0.0.0.0/0", "0.0.0.0/0", ""},
+		{"IPv4 单 IP", store.SourceIPv4, "10.1.2.3", "10.1.2.3/32", ""},
+		{"IPv6 单 IP", store.SourceIPv6, "2001:0DB8:1428:57ab::", "2001:db8:1428:57ab::/128", ""},
+		{"IPv6 规则填 IPv4", store.SourceIPv6, "1.2.3.4", "", "IPv6"},
+		{"IPv4 规则填 IPv6", store.SourceIPv4, "::1", "", "IPv4"},
+		{"非法网段", store.SourceIPv4, "1.2.3.4/33", "", "格式"},
+	}
+	for _, c := range cases {
+		rule, errMsg := parseSecurityRuleForm(securityFormRequest(map[string]string{
+			"name": c.name, "action": store.RuleDeny, "source": c.source, "cidr": c.cidr,
+		}))
+		if c.wantErrSub != "" {
+			if !strings.Contains(errMsg, c.wantErrSub) {
+				t.Fatalf("%s: 期望错误包含 %q, got %q", c.name, c.wantErrSub, errMsg)
+			}
+			continue
+		}
+		if errMsg != "" {
+			t.Fatalf("%s: 解析失败: %s", c.name, errMsg)
+		}
+		if rule.CIDR != c.wantCIDR {
+			t.Fatalf("%s: CIDR = %q, want %q", c.name, rule.CIDR, c.wantCIDR)
+		}
+	}
+}
+
+// TestParseSecurityRuleFormRegion 区域规则至少要填一项
+func TestParseSecurityRuleFormRegion(t *testing.T) {
+	if _, errMsg := parseSecurityRuleForm(securityFormRequest(map[string]string{
+		"name": "空区域", "action": store.RuleDeny, "source": store.SourceRegion,
+	})); errMsg == "" {
+		t.Fatal("没有任何区域字段时应报错")
+	}
+
+	rule, errMsg := parseSecurityRuleForm(securityFormRequest(map[string]string{
+		"name": "中国浙江", "action": store.RuleDeny, "source": store.SourceRegion,
+		"country": " 中国 ", "province": "浙江",
+	}))
+	if errMsg != "" {
+		t.Fatalf("区域规则解析失败: %s", errMsg)
+	}
+	if rule.Country != "中国" || rule.Province != "浙江" || rule.City != "" {
+		t.Fatalf("区域字段不正确: %+v", rule)
+	}
+}
+
+// TestParseSecurityRuleFormRate 限频规则必须填写次数与单位
+func TestParseSecurityRuleFormRate(t *testing.T) {
+	base := map[string]string{
+		"name": "限频", "action": store.RuleLimit, "source": store.SourceIPv4, "cidr": "0.0.0.0/0",
+	}
+	if _, errMsg := parseSecurityRuleForm(securityFormRequest(base)); errMsg == "" {
+		t.Fatal("缺少频率时应报错")
+	}
+
+	withRate := map[string]string{
+		"name": "限频", "action": store.RuleLimit, "source": store.SourceIPv4, "cidr": "0.0.0.0/0",
+		"rate": "10", "rate_unit": store.RateSecond,
+	}
+	rule, errMsg := parseSecurityRuleForm(securityFormRequest(withRate))
+	if errMsg != "" {
+		t.Fatalf("限频规则解析失败: %s", errMsg)
+	}
+	if rule.Rate != 10 || rule.RateUnit != store.RateSecond {
+		t.Fatalf("频率字段不正确: %+v", rule)
+	}
+
+	withRate["rate_unit"] = "day"
+	if _, errMsg := parseSecurityRuleForm(securityFormRequest(withRate)); errMsg == "" {
+		t.Fatal("非法频率单位应报错")
+	}
+}
+
+// TestSecurityRuleSaveAndRender 保存规则后页面应展示, 并写入数据文件
+func TestSecurityRuleSaveAndRender(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.dat")
+	st, err := store.CreateStore(path, "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(filepath.Join(t.TempDir(), "unused.dat"), templateFuncs())
+	app.setStore(st)
+
+	rec := httptest.NewRecorder()
+	app.handleSecuritySave(rec, securityFormRequest(map[string]string{
+		"name": "仅限本机", "action": store.RuleDeny, "source": store.SourceIPv4, "cidr": "127.0.0.1",
+	}))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("保存后应重定向, got %d", rec.Code)
+	}
+	rules := st.Snapshot().Rules
+	if len(rules) != 1 || rules[0].CIDR != "127.0.0.1/32" {
+		t.Fatalf("规则未正确保存: %+v", rules)
+	}
+
+	// 重新打开数据文件, 确认规则已持久化
+	reloaded, err := store.LoadStore(path, "pw")
+	if err != nil {
+		t.Fatalf("重新加载数据失败: %v", err)
+	}
+	if len(reloaded.Snapshot().Rules) != 1 {
+		t.Fatal("规则未写入数据文件")
+	}
+
+	pageRec := httptest.NewRecorder()
+	app.handleSecurity(pageRec, httptest.NewRequest(http.MethodGet, "/security", nil))
+	if pageRec.Code != http.StatusOK {
+		t.Fatalf("页面渲染失败, status=%d", pageRec.Code)
+	}
+	body := pageRec.Body.String()
+	if !strings.Contains(body, "安全规则") || !strings.Contains(body, "仅限本机") {
+		t.Fatal("页面未展示规则内容")
+	}
+}

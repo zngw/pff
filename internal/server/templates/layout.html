@@ -12,6 +12,7 @@
   <div class="brand">端口转发防火墙</div>
   <nav>
     <a href="/" class="{{if eq .Active "forwards"}}active{{end}}">转发列表</a>
+    <a href="/security" class="{{if eq .Active "security"}}active{{end}}">安全规则</a>
     <a href="/keys" class="{{if eq .Active "keys"}}active{{end}}">密钥管理</a>
     <a href="/password" class="{{if eq .Active "password"}}active{{end}}">密码设置</a>
   </nav>

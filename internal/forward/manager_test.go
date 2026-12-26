@@ -293,3 +293,42 @@ func TestLocalDirectForward(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// TestSecurityRuleBlocksLocalConn 拒绝规则应关闭本地直接转发的入站连接
+func TestSecurityRuleBlocksLocalConn(t *testing.T) {
+	st, err := store.CreateStore(filepath.Join(t.TempDir(), "test.dat"), "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	echo := startEchoServer(t)
+	st.UpsertRule(store.SecurityRule{
+		ID: "deny-local", Name: "拒绝本机", Action: store.RuleDeny,
+		Source: store.SourceIPv4, CIDR: "127.0.0.1/32",
+	})
+
+	f := store.Forward{
+		ID: "sec1", Name: "sec", LocalPort: freePort(t),
+		TargetAddr: echo.Addr().String(),
+	}
+	m := NewManager(st)
+	defer m.StopAll()
+	if err := m.Connect(f); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	waitStatus(t, m, "sec1", "connected", 2*time.Second)
+
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", f.LocalPort), time.Second)
+	if err != nil {
+		t.Fatalf("连接本地监听端口失败: %v", err)
+	}
+	defer conn.Close()
+
+	if _, err := conn.Write([]byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	buf := make([]byte, 4)
+	if n, err := conn.Read(buf); err == nil && n > 0 {
+		t.Fatalf("连接应被安全规则拦截, 却收到回显 %q", buf[:n])
+	}
+}

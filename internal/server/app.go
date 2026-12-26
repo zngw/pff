@@ -45,6 +45,7 @@ func NewApp(dataPath string, funcs template.FuncMap) *App {
 		tmpls: map[string]*template.Template{
 			"login":    mk("templates/login.html"),
 			"forwards": mk("templates/layout.html", "templates/forwards.html"),
+			"security": mk("templates/layout.html", "templates/security.html"),
 			"keys":     mk("templates/layout.html", "templates/keys.html"),
 			"password": mk("templates/layout.html", "templates/password.html"),
 		},
@@ -179,6 +180,8 @@ func (a *App) render(w http.ResponseWriter, page, tplName string, data any) {
 func templateFuncs() template.FuncMap {
 	return template.FuncMap{
 		"urlquery": url.QueryEscape,
+		"add1":     func(i int) int { return i + 1 },
+		"sub1":     func(i int) int { return i - 1 },
 		"statusText": func(s string) string {
 			switch s {
 			case "connected":

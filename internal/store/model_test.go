@@ -132,3 +132,82 @@ func TestNormalizeListen(t *testing.T) {
 		t.Fatalf("0.0.0.0 应保留, got %q", f.ListenAddr)
 	}
 }
+
+// TestSecurityRuleNormalize 规则保存前应清洗字段并纠正非法值
+func TestSecurityRuleNormalize(t *testing.T) {
+	r := SecurityRule{
+		Name: "  x  ", Action: "bad", Source: "bad",
+		Country: " 中国 ", Province: " 浙江 ", City: " 杭州 ",
+		Rate: 5, RateUnit: "day",
+	}
+	r.Normalize()
+	if r.Name != "x" {
+		t.Fatalf("名称应去掉空白, got %q", r.Name)
+	}
+	if r.Action != RuleAllow || r.Source != SourceIPv4 {
+		t.Fatalf("非法动作/来源应回退到默认值, got action=%q source=%q", r.Action, r.Source)
+	}
+	if r.Country != "" || r.Province != "" || r.City != "" {
+		t.Fatal("IP 规则应清空区域字段")
+	}
+	if r.Rate != 0 || r.RateUnit != "" {
+		t.Fatalf("非限频规则应清空频率, got %d %q", r.Rate, r.RateUnit)
+	}
+
+	limit := SecurityRule{Action: RuleLimit, Source: SourceRegion, Country: " 中国 ", Rate: 0, RateUnit: "week"}
+	limit.Normalize()
+	if limit.Country != "中国" || limit.Rate != 60 || limit.RateUnit != RateMinute {
+		t.Fatalf("限频规则默认值不正确: %+v", limit)
+	}
+	if limit.CIDR != "" {
+		t.Fatal("区域规则应清空 CIDR")
+	}
+}
+
+// TestSecurityRuleTexts 列表展示文本
+func TestSecurityRuleTexts(t *testing.T) {
+	cidr := SecurityRule{Source: SourceIPv6, CIDR: "2001:db8::/32"}
+	if cidr.SourceText() != "IPv6" || cidr.MatchText() != "2001:db8::/32" {
+		t.Fatalf("IPv6 文本不正确: %q %q", cidr.SourceText(), cidr.MatchText())
+	}
+	region := SecurityRule{Source: SourceRegion, Country: "中国", Province: "浙江"}
+	if region.MatchText() != "中国 / 浙江" {
+		t.Fatalf("区域文本 = %q", region.MatchText())
+	}
+	limit := SecurityRule{Action: RuleLimit, Rate: 30, RateUnit: RateHour}
+	if limit.ActionText() != "限频" || limit.RateText() != "30 次/小时" {
+		t.Fatalf("限频文本不正确: %q %q", limit.ActionText(), limit.RateText())
+	}
+	if (SecurityRule{Action: RuleAllow, Rate: 5}).RateText() != "" {
+		t.Fatal("非限频规则不应显示频率")
+	}
+}
+
+// TestRuleOrdering 规则匹配顺序即存储顺序, 上移/下移应交换位置
+func TestRuleOrdering(t *testing.T) {
+	st, err := CreateStore(filepath.Join(t.TempDir(), "test.dat"), "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"r1", "r2", "r3"} {
+		st.UpsertRule(SecurityRule{ID: id, Name: id, Action: RuleAllow, Source: SourceIPv4, CIDR: "0.0.0.0/0"})
+	}
+	if !st.MoveRule("r3", -1) {
+		t.Fatal("上移应成功")
+	}
+	rules := st.Snapshot().Rules
+	got := []string{rules[0].ID, rules[1].ID, rules[2].ID}
+	want := []string{"r1", "r3", "r2"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("上移后顺序 = %v, want %v", got, want)
+	}
+	if st.MoveRule("r1", -1) {
+		t.Fatal("第一条不能继续上移")
+	}
+	if !st.DeleteRule("r3") {
+		t.Fatal("删除应成功")
+	}
+	if len(st.Snapshot().Rules) != 2 {
+		t.Fatal("删除后应剩 2 条规则")
+	}
+}

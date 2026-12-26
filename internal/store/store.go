@@ -78,7 +78,7 @@ func CreateStore(path, password string) (*Store, error) {
 		path:     path,
 		password: password,
 		salt:     salt,
-		Data:     StoreData{Keys: []KeyEntry{}, Forwards: []Forward{}},
+		Data:     StoreData{Keys: []KeyEntry{}, Forwards: []Forward{}, Rules: []SecurityRule{}},
 	}
 	if err := s.Save(); err != nil {
 		return nil, err
@@ -210,6 +210,69 @@ func (s *Store) DeleteForward(id string) bool {
 	return false
 }
 
+// GetRule 按 ID 查找安全规则
+func (s *Store) GetRule(id string) (SecurityRule, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.Data.Rules {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return SecurityRule{}, false
+}
+
+// UpsertRule 新增或更新安全规则, 新规则追加到末尾(匹配顺序即存储顺序)
+func (s *Store) UpsertRule(r SecurityRule) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r.ID == "" {
+		r.ID = NewID()
+	}
+	r.Normalize()
+	for i := range s.Data.Rules {
+		if s.Data.Rules[i].ID == r.ID {
+			s.Data.Rules[i] = r
+			return
+		}
+	}
+	s.Data.Rules = append(s.Data.Rules, r)
+}
+
+// DeleteRule 删除安全规则
+func (s *Store) DeleteRule(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.Data.Rules {
+		if s.Data.Rules[i].ID == id {
+			s.Data.Rules = append(s.Data.Rules[:i], s.Data.Rules[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+// MoveRule 上移(delta=-1)或下移(delta=1)一条安全规则
+func (s *Store) MoveRule(id string, delta int) bool {
+	if delta != -1 && delta != 1 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.Data.Rules {
+		if s.Data.Rules[i].ID != id {
+			continue
+		}
+		j := i + delta
+		if j < 0 || j >= len(s.Data.Rules) {
+			return false
+		}
+		s.Data.Rules[i], s.Data.Rules[j] = s.Data.Rules[j], s.Data.Rules[i]
+		return true
+	}
+	return false
+}
+
 // UpsertKey 新增或更新密钥
 func (s *Store) UpsertKey(k KeyEntry) {
 	s.mu.Lock()
@@ -263,5 +326,6 @@ func (s *Store) Snapshot() StoreData {
 		Hint:     s.Data.Hint,
 		Keys:     append([]KeyEntry(nil), s.Data.Keys...),
 		Forwards: append([]Forward(nil), s.Data.Forwards...),
+		Rules:    append([]SecurityRule(nil), s.Data.Rules...),
 	}
 }
