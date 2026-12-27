@@ -7,10 +7,12 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zngw/pff/internal/store"
 )
@@ -307,5 +309,87 @@ func TestGeoManagerLookup(t *testing.T) {
 	}
 	if info.Country != "中国" {
 		t.Fatalf("归属地 = %+v", info)
+	}
+}
+
+// TestGeoCandidateOrder 下载顺序必须是 ghpro -> GitHub 原始地址 -> ghproxy.net
+func TestGeoCandidateOrder(t *testing.T) {
+	for name, urls := range map[string][]string{
+		"IPv4": geoURLs(ip2regionV4URL, ip2regionV4Mirrors),
+		"IPv6": geoURLs(ip2regionV6URL, ip2regionV6Mirrors),
+	} {
+		if len(urls) != 3 {
+			t.Fatalf("%s 候选地址数量 = %d, want 3: %v", name, len(urls), urls)
+		}
+		if !strings.HasPrefix(urls[0], "https://ghpro.zngw.cc/") {
+			t.Fatalf("%s 首选地址不是 ghpro: %s", name, urls[0])
+		}
+		if !strings.HasPrefix(urls[1], "https://raw.githubusercontent.com/") {
+			t.Fatalf("%s 第二地址不是 GitHub 原始地址: %s", name, urls[1])
+		}
+		if urls[2] != "https://ghproxy.net/"+urls[1] {
+			t.Fatalf("%s 兜底地址不是 ghproxy.net: %s", name, urls[2])
+		}
+	}
+}
+
+// TestSpeedTooLow 宽限期内不判定, 超过宽限期后按平均速度判定
+func TestSpeedTooLow(t *testing.T) {
+	if speedTooLow(0, ip2regionSpeedGrace/2) {
+		t.Fatal("宽限期内不应判定为过慢")
+	}
+	slow := int64(1 << 10) // 1KB/s
+	if !speedTooLow(slow*int64(ip2regionSpeedGrace/time.Second), ip2regionSpeedGrace) {
+		t.Fatal("低于最低速度应判定为过慢")
+	}
+	fast := ip2regionMinSpeed * 2
+	if speedTooLow(fast*int64(ip2regionSpeedGrace/time.Second), ip2regionSpeedGrace) {
+		t.Fatal("高于最低速度不应判定为过慢")
+	}
+}
+
+// TestDownloadAbortsWhenTooSlow 数据一直有但速度极低时中止, 以便回退到下一个地址
+func TestDownloadAbortsWhenTooSlow(t *testing.T) {
+	oldGrace, oldMin, oldCheck := ip2regionSpeedGrace, ip2regionMinSpeed, ip2regionSpeedCheck
+	ip2regionSpeedGrace, ip2regionMinSpeed, ip2regionSpeedCheck = 100*time.Millisecond, 1<<20, 20*time.Millisecond
+	defer func() {
+		ip2regionSpeedGrace, ip2regionMinSpeed, ip2regionSpeedCheck = oldGrace, oldMin, oldCheck
+	}()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "1048576")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		for i := 0; i < 200; i++ {
+			select {
+			case <-r.Context().Done():
+				return
+			default:
+			}
+			if _, err := w.Write(make([]byte, 1024)); err != nil {
+				return
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}))
+	defer srv.Close()
+
+	dst := filepath.Join(t.TempDir(), "v4.xdb")
+	start := time.Now()
+	_, err := downloadFile(context.Background(), srv.Client(), srv.URL, dst, nil)
+	if err == nil {
+		t.Fatal("速度过低时应中止下载")
+	}
+	if !strings.Contains(err.Error(), "下载速度过低") {
+		t.Fatalf("错误信息 = %v, 应说明速度过低", err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("中止耗时 %s, 太慢", took)
+	}
+	if _, statErr := os.Stat(dst); statErr == nil {
+		t.Fatal("中止后不应留下目标文件")
 	}
 }

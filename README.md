@@ -122,12 +122,13 @@ sudo ./pff -s uninstall
   - `ip2region_v6.xdb`（IPv6，约 36MB）
 - 选择本地判断时如果文件不存在，会立即在后台下载；页面会显示 IPv4/IPv6 文件大小、最近检查时间、最近更新时间和错误信息，下载中每 3 秒自动刷新
 - 每天凌晨 3 点自动检查一次：只比较远端文件大小，与本地不一致时才重新下载；也可以在页面点击「立即检查更新」手动触发
-- 数据来源（可通过代理地址访问）：
-  - `https://ghpro.zngw.cc/https://raw.githubusercontent.com/lionsoul2014/ip2region/refs/heads/master/data/ip2region_v4.xdb`
-  - `https://ghpro.zngw.cc/https://raw.githubusercontent.com/lionsoul2014/ip2region/refs/heads/master/data/ip2region_v6.xdb`
-- 主地址不可用或速度过低时自动改用同一份数据的镜像：IPv4 用 `gcore.jsdelivr.net` / `cdn.jsdelivr.net` / `ghproxy.net`，IPv6 用 `ghproxy.net`（jsDelivr 单个文件限制 20MB，放不下 37MB 的 IPv6 数据）
-- 日常检查只发一个极小的 `Range` 请求比对文件大小；确认需要下载后才用 128KB 数据探测各地址的速度并选最快的下载，主地址速度足够（≥256KB/s）时仍优先使用主地址，保证数据来源稳定
-- 下载不限制总时长（代理可能很慢），但超过 3 分钟没有收到任何数据会中止并换下一个地址重试；也可以直接在数据目录 `ip2region/` 中手工放置这两个 xdb 文件，重启程序或点击「立即检查更新」后即生效
+- 数据来源按顺序尝试，前一个失败或速度过低才换下一个：
+  1. `https://ghpro.zngw.cc/https://raw.githubusercontent.com/lionsoul2014/ip2region/refs/heads/master/data/ip2region_v4.xdb`（IPv6 为同名 `ip2region_v6.xdb`）
+  2. GitHub 原始地址 `https://raw.githubusercontent.com/lionsoul2014/ip2region/refs/heads/master/data/...`
+  3. `https://ghproxy.net/https://raw.githubusercontent.com/...` 兜底
+- 日常检查只发一个极小的 `Range` 请求比对文件大小，与本地一致就不下载
+- 下载不限制总时长，但以下情况视为该地址失败并换下一个：超过 3 分钟没有收到任何数据，或开始 1 分钟后平均速度仍低于 16KB/s（`ghpro` 实测偶尔只有约 0.7KB/s，数据不断流但下不完）
+- 也可以直接在数据目录 `ip2region/` 中手工放置这两个 xdb 文件，重启程序或点击「立即检查更新」后即生效
 - 下载完成后会校验 xdb 文件头，并原子替换旧文件；加载失败时页面会显示原因，区域规则按未命中处理（默认放行）
 - 查询使用 `vectorIndex` 缓存与 8 个查询器，额外内存约几百 KB，不占用转发带宽
 

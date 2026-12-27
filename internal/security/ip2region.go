@@ -10,7 +10,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,11 +34,15 @@ const (
 	ip2regionSizeTimeout = 30 * time.Second
 	// 下载不限制总时长(代理可能很慢), 但超过该时间没有收到数据视为连接失效
 	ip2regionStallTimeout = 3 * time.Minute
-	// 探测数据源速度时最多读取的字节数与超时
-	ip2regionProbeBytes   = 128 << 10
-	ip2regionProbeTimeout = 15 * time.Second
-	// 主地址速度不低于该值时不再切换到镜像, 保证数据来源稳定
-	ip2regionPrimaryMinSpeed = 256 << 10
+)
+
+// 下载速度判定, 定义为变量便于测试缩短时间.
+// ghpro 实测有时只有约 0.7KB/s(数据不断流但下不完), 仅靠停滞检测等不到失败,
+// 所以开始一段时间后平均速度仍低于 ip2regionMinSpeed 就换下一个地址.
+var (
+	ip2regionSpeedGrace = 60 * time.Second
+	ip2regionMinSpeed   = int64(16 << 10)
+	ip2regionSpeedCheck = 10 * time.Second
 )
 
 // ip2region 数据文件地址, 单独定义为变量便于测试替换
@@ -47,14 +50,13 @@ var (
 	ip2regionV4URL = "https://ghpro.zngw.cc/https://raw.githubusercontent.com/lionsoul2014/ip2region/refs/heads/master/data/ip2region_v4.xdb"
 	ip2regionV6URL = "https://ghpro.zngw.cc/https://raw.githubusercontent.com/lionsoul2014/ip2region/refs/heads/master/data/ip2region_v6.xdb"
 
-	// 镜像地址: 与主地址指向同一份数据, 主地址不可用或速度过低时使用.
-	// jsDelivr 对单个文件有 20MB 限制, 所以 IPv6 数据(约 37MB)只能走 ghproxy.net.
+	// 回退地址: 主地址不可用时按顺序使用, 最差用 ghproxy.net 兜底.
 	ip2regionV4Mirrors = []string{
-		"https://gcore.jsdelivr.net/gh/lionsoul2014/ip2region@master/data/ip2region_v4.xdb",
-		"https://cdn.jsdelivr.net/gh/lionsoul2014/ip2region@master/data/ip2region_v4.xdb",
+		"https://raw.githubusercontent.com/lionsoul2014/ip2region/refs/heads/master/data/ip2region_v4.xdb",
 		"https://ghproxy.net/https://raw.githubusercontent.com/lionsoul2014/ip2region/refs/heads/master/data/ip2region_v4.xdb",
 	}
 	ip2regionV6Mirrors = []string{
+		"https://raw.githubusercontent.com/lionsoul2014/ip2region/refs/heads/master/data/ip2region_v6.xdb",
 		"https://ghproxy.net/https://raw.githubusercontent.com/lionsoul2014/ip2region/refs/heads/master/data/ip2region_v6.xdb",
 	}
 )
@@ -401,8 +403,8 @@ func (m *GeoManager) syncFiles(ctx context.Context, force bool) (bool, error) {
 			glog.Info("ip2region %s 数据大小变化: 本地 %d 字节, 远端 %d 字节, 开始下载", f.name, localSize, remote)
 		}
 
-		// 需要下载时才探测各数据源的速度, 选最快的地址下载
-		size, err := m.downloadAny(ctx, f.name, sourceURLs(m.rankSources(ctx, urls)), f.path)
+		// 按顺序尝试: 先主地址, 失败或速度过低时用 GitHub 原始地址, 最后 ghproxy.net 兜底
+		size, err := m.downloadAny(ctx, f.name, urls, f.path)
 		if err != nil {
 			glog.Warn("下载 ip2region %s 数据失败: %v", f.name, err)
 			if firstErr == nil {
@@ -430,76 +432,6 @@ func geoURLs(primary string, mirrors []string) []string {
 		}
 		seen[u] = true
 		out = append(out, u)
-	}
-	return out
-}
-
-// geoSource 是一个数据源的探测结果
-type geoSource struct {
-	url   string
-	size  int64   // 远端文件大小, 未知为 0
-	speed float64 // 探测到的下载速度(字节/秒), 未知为 0
-}
-
-// rankSources 并发探测各数据源, 返回按优先级排序的探测结果:
-// 主地址速度足够时保持主地址优先(数据来源稳定), 否则速度快的优先, 探测失败(速度 0)的排在最后
-func (m *GeoManager) rankSources(ctx context.Context, urls []string) []geoSource {
-	sources := make([]geoSource, len(urls))
-	var wg sync.WaitGroup
-	for i, u := range urls {
-		sources[i].url = u
-		wg.Add(1)
-		go func(i int, u string) {
-			defer wg.Done()
-			probeCtx, cancel := context.WithTimeout(ctx, ip2regionProbeTimeout)
-			defer cancel()
-			sources[i].size, sources[i].speed = probeSource(probeCtx, m.client, u)
-		}(i, u)
-	}
-	wg.Wait()
-
-	if len(sources) > 1 {
-		if primary := sources[0]; primary.size <= 0 || primary.speed < ip2regionPrimaryMinSpeed {
-			sort.SliceStable(sources, func(i, j int) bool { return sources[i].speed > sources[j].speed })
-		}
-	}
-	return sources
-}
-
-// probeSource 用少量数据探测数据源的速度与远端文件大小, 失败时返回 0, 0
-func probeSource(ctx context.Context, client *http.Client, u string) (int64, float64) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return 0, 0
-	}
-	req.Header.Set("Range", "bytes=0-"+strconv.Itoa(ip2regionProbeBytes-1))
-	start := time.Now()
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0, 0
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
-		return 0, 0
-	}
-	n, _ := io.Copy(io.Discard, io.LimitReader(resp.Body, ip2regionProbeBytes))
-	elapsed := time.Since(start).Seconds()
-
-	size := parseContentRangeTotal(resp.Header.Get("Content-Range"))
-	if size <= 0 && resp.ContentLength > 0 {
-		size = resp.ContentLength
-	}
-	speed := 0.0
-	if n > 0 && elapsed > 0 {
-		speed = float64(n) / elapsed
-	}
-	return size, speed
-}
-
-func sourceURLs(sources []geoSource) []string {
-	out := make([]string, len(sources))
-	for i, s := range sources {
-		out[i] = s.url
 	}
 	return out
 }
@@ -691,13 +623,38 @@ func downloadFile(ctx context.Context, client *http.Client, u, dst string, verif
 	}
 
 	var stalled atomic.Bool
+	var received atomic.Int64
 	timer := time.AfterFunc(ip2regionStallTimeout, func() {
 		stalled.Store(true)
 		cancel()
 	})
-	reader := &stallReader{r: resp.Body, timer: timer, timeout: ip2regionStallTimeout}
+	reader := &stallReader{r: resp.Body, timer: timer, timeout: ip2regionStallTimeout, received: &received}
+	// 低于 ip2regionMinSpeed 时中止: 代理可能一直有数据但极慢, 靠停滞检测等不到
+	start := time.Now()
+	var tooSlow atomic.Bool
+	stopMonitor := make(chan struct{})
+	monitorDone := make(chan struct{})
+	go func() {
+		defer close(monitorDone)
+		ticker := time.NewTicker(ip2regionSpeedCheck)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopMonitor:
+				return
+			case <-ticker.C:
+				if speedTooLow(received.Load(), time.Since(start)) {
+					tooSlow.Store(true)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
 	n, copyErr := io.Copy(f, reader)
 	timer.Stop()
+	close(stopMonitor)
+	<-monitorDone
 
 	if copyErr == nil {
 		copyErr = f.Sync()
@@ -707,6 +664,9 @@ func downloadFile(ctx context.Context, client *http.Client, u, dst string, verif
 	}
 	if copyErr != nil {
 		_ = os.Remove(tmp)
+		if tooSlow.Load() {
+			return 0, fmt.Errorf("下载速度过低: 低于 %s/s, 已放弃该地址", humanSpeed(ip2regionMinSpeed))
+		}
 		if stalled.Load() {
 			return 0, fmt.Errorf("下载超时: 超过 %s 没有收到数据", ip2regionStallTimeout)
 		}
@@ -745,17 +705,38 @@ func downloadFile(ctx context.Context, client *http.Client, u, dst string, verif
 	return n, nil
 }
 
-// stallReader 在每次收到数据后重置停滞计时器
+// stallReader 在每次收到数据后重置停滞计时器, 并累计已收到的字节数
 type stallReader struct {
-	r       io.Reader
-	timer   *time.Timer
-	timeout time.Duration
+	r        io.Reader
+	timer    *time.Timer
+	timeout  time.Duration
+	received *atomic.Int64
 }
 
 func (s *stallReader) Read(p []byte) (int, error) {
 	n, err := s.r.Read(p)
 	if n > 0 {
 		s.timer.Reset(s.timeout)
+		if s.received != nil {
+			s.received.Add(int64(n))
+		}
 	}
 	return n, err
+}
+
+// humanSpeed 把字节/秒格式化为便于阅读的速度
+func humanSpeed(bytesPerSecond int64) string {
+	if bytesPerSecond >= 1<<20 {
+		return fmt.Sprintf("%.1fMB", float64(bytesPerSecond)/(1<<20))
+	}
+	return fmt.Sprintf("%dKB", bytesPerSecond/(1<<10))
+}
+
+// speedTooLow 判断已下载的数据在已用时间内是否低于最低速度.
+// 宽限期内不做判断, 避免刚开始连接时的抖动导致误判.
+func speedTooLow(received int64, elapsed time.Duration) bool {
+	if elapsed < ip2regionSpeedGrace {
+		return false
+	}
+	return float64(received)/elapsed.Seconds() < float64(ip2regionMinSpeed)
 }
