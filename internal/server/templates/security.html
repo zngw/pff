@@ -12,6 +12,22 @@
 {{if .Error}}<div class="alert error">{{.Error}}</div>{{end}}
 
 <div class="panel">
+  <h3>归属地查询方式</h3>
+  <form method="post" action="/security/geo" class="geo-form">
+    <input type="hidden" name="tag_filter" value="{{.SelectedTag}}">
+    <label class="radio"><input type="radio" name="geo_mode" value="online" {{if eq .GeoMode "online"}}checked{{end}}><span>https://ip.zengwu.com.cn 网络获取</span></label>
+    <label class="radio"><input type="radio" name="geo_mode" value="local" {{if eq .GeoMode "local"}}checked{{end}}><span>ip2region 本地判断</span></label>
+    <button type="submit" class="primary">保存</button>
+    {{if eq .GeoMode "local"}}<button type="submit" formaction="/security/geo/update">立即检查更新</button>{{end}}
+  </form>
+  <p class="form-hint">网络获取：通过 https://ip.zengwu.com.cn 实时查询，结果在内存中缓存，7 天无访问自动清理。本地判断：使用数据文件目录下的 <code>ip2region/ip2region_v4.xdb</code> 与 <code>ip2region_v6.xdb</code> 离线查询，首次选择时自动下载；之后每天凌晨 3 点比较远端文件大小，有变化时自动更新。</p>
+  {{if .GeoStatus}}
+  <p class="geo-status">IPv4 数据：{{if .GeoStatus.V4Ready}}{{size .GeoStatus.V4Size}}{{else}}<span class="muted">未下载</span>{{end}}　IPv6 数据：{{if .GeoStatus.V6Ready}}{{size .GeoStatus.V6Size}}{{else}}<span class="muted">未下载</span>{{end}}　最近检查：{{timeText .GeoStatus.LastCheck}}　最近更新：{{timeText .GeoStatus.LastUpdate}}{{if .GeoStatus.Downloading}}　<span class="muted">正在下载，请稍候…</span>{{end}}</p>
+  {{if .GeoStatus.LastError}}<p class="geo-status error-text">{{.GeoStatus.LastError}}</p>{{end}}
+  {{end}}
+</div>
+
+<div class="panel">
   <h3>{{if .Edit}}编辑规则{{else}}添加规则{{end}}</h3>
   <form method="post" action="/security/save" class="grid-form" autocomplete="off">
     {{if .Edit}}<input type="hidden" name="id" value="{{.Edit.ID}}">{{end}}
@@ -38,7 +54,7 @@
       <option value="minute" {{if and .Edit (eq .Edit.RateUnit "minute")}}selected{{end}}>次/分钟</option>
       <option value="hour" {{if and .Edit (eq .Edit.RateUnit "hour")}}selected{{end}}>次/小时</option>
     </select></label>
-    <p class="form-hint">IPv4/IPv6 不写掩码时按单个 IP（/32 或 /128）处理。区域规则通过 https://ip.zengwu.com.cn 查询客户端归属地，国家、省份、城市留空的项不参与判断；归属地结果在内存中缓存，7 天无访问自动清理，接口异常时区域规则不会命中。</p>
+    <p class="form-hint">IPv4/IPv6 不写掩码时按单个 IP（/32 或 /128）处理。区域规则按上方选择的归属地查询方式获取客户端归属地，国家、省份、城市留空的项不参与判断；在线接口异常或本地数据未就绪时区域规则不会命中。</p>
     <div class="form-actions">
       <button type="submit" class="primary">{{if .Edit}}保存修改{{else}}添加{{end}}</button>
       {{if .Edit}}<a class="btn" href="/security?tag={{.SelectedTag | urlquery}}">取消</a>{{end}}
@@ -88,5 +104,6 @@ function syncRuleFields(){
   document.getElementById('unitField').style.display=isLimit?'':'none';
 }
 syncRuleFields();
+{{if and .GeoStatus .GeoStatus.Downloading}}setTimeout(function(){location.reload();},3000);{{end}}
 </script>
 {{end}}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zngw/pff/internal/security"
 	"github.com/zngw/pff/internal/store"
 )
 
@@ -19,6 +21,8 @@ type SecurityPage struct {
 	SelectedTag string
 	Edit        *store.SecurityRule
 	EditTags    string
+	GeoMode     string
+	GeoStatus   *security.GeoStatus
 	Error       string
 	Message     string
 }
@@ -88,6 +92,13 @@ func (a *App) handleSecurity(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// 本地 ip2region 数据状态: 未初始化(如测试环境)时页面不展示状态行
+	var geoStatus *security.GeoStatus
+	if mgr := security.CurrentGeoManager(); mgr != nil {
+		st := mgr.Status()
+		geoStatus = &st
+	}
+
 	a.render(w, "security", "layout", SecurityPage{
 		Active:      "security",
 		Rules:       list,
@@ -95,6 +106,8 @@ func (a *App) handleSecurity(w http.ResponseWriter, r *http.Request) {
 		SelectedTag: tag,
 		Edit:        edit,
 		EditTags:    editTags,
+		GeoMode:     store.NormalizeGeoMode(data.GeoMode),
+		GeoStatus:   geoStatus,
 		Error:       q.Get("error"),
 		Message:     q.Get("msg"),
 	})
@@ -280,4 +293,64 @@ func (a *App) handleSecurityMove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectSecurity(w, r, tag, "", "")
+}
+
+// handleSecurityGeoSave 保存区域规则的归属地查询方式(在线接口 / 本地 ip2region)
+func (a *App) handleSecurityGeoSave(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	tag := r.FormValue("tag_filter")
+	mode := strings.TrimSpace(r.FormValue("geo_mode"))
+	if mode != store.GeoModeOnline && mode != store.GeoModeLocal {
+		redirectSecurity(w, r, tag, "归属地查询方式不正确", "")
+		return
+	}
+	s := a.currentStore()
+	if s == nil {
+		redirectSecurity(w, r, tag, "会话已失效，请重新登录", "")
+		return
+	}
+	s.SetGeoMode(mode)
+	if err := s.Save(); err != nil {
+		redirectSecurity(w, r, tag, "保存失败: "+err.Error(), "")
+		return
+	}
+	if mode == store.GeoModeOnline {
+		redirectSecurity(w, r, tag, "", "已改为通过网络接口获取归属地")
+		return
+	}
+
+	mgr := security.CurrentGeoManager()
+	if mgr == nil {
+		redirectSecurity(w, r, tag, "本地 ip2region 未初始化，请重启程序后重试", "")
+		return
+	}
+	_ = mgr.Prepare()
+	if !mgr.FilesReady() {
+		go func() { _ = mgr.UpdateIfNeeded(context.Background()) }()
+		redirectSecurity(w, r, tag, "", "已改为本地 ip2region 判断，正在后台下载数据文件，完成后刷新页面查看状态")
+		return
+	}
+	redirectSecurity(w, r, tag, "", "已改为本地 ip2region 判断（数据文件已就绪）")
+}
+
+// handleSecurityGeoUpdate 手动检查一次 ip2region 数据更新(比较远端文件大小)
+func (a *App) handleSecurityGeoUpdate(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	tag := r.FormValue("tag_filter")
+	s := a.currentStore()
+	if s == nil {
+		redirectSecurity(w, r, tag, "会话已失效，请重新登录", "")
+		return
+	}
+	if store.NormalizeGeoMode(s.Snapshot().GeoMode) != store.GeoModeLocal {
+		redirectSecurity(w, r, tag, "请先选择「ip2region 本地判断」", "")
+		return
+	}
+	mgr := security.CurrentGeoManager()
+	if mgr == nil {
+		redirectSecurity(w, r, tag, "本地 ip2region 未初始化，请重启程序后重试", "")
+		return
+	}
+	go func() { _ = mgr.UpdateIfNeeded(context.Background()) }()
+	redirectSecurity(w, r, tag, "", "已开始检查 ip2region 数据更新，完成后刷新页面查看状态")
 }

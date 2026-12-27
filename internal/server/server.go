@@ -5,13 +5,18 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"time"
+
+	"github.com/zngw/pff/internal/security"
 )
 
 // Run 启动 HTTP 服务并阻塞, 直到服务出错或 ctx 被取消
 func Run(ctx context.Context, addr, dataPath string) error {
 	app := NewApp(dataPath, templateFuncs())
+	// 初始化本地 ip2region 支持(数据文件与数据文件放在同一目录下的 ip2region 子目录)
+	security.InitGeo(ctx, filepath.Dir(dataPath), app.geoMode)
 	mux, err := newMux(app)
 	if err != nil {
 		return err
@@ -82,6 +87,8 @@ func newMux(app *App) (*http.ServeMux, error) {
 	mux.HandleFunc("POST /security/save", app.requireAuth(app.handleSecuritySave))
 	mux.HandleFunc("POST /security/delete", app.requireAuth(app.handleSecurityDelete))
 	mux.HandleFunc("POST /security/move", app.requireAuth(app.handleSecurityMove))
+	mux.HandleFunc("POST /security/geo", app.requireAuth(app.handleSecurityGeoSave))
+	mux.HandleFunc("POST /security/geo/update", app.requireAuth(app.handleSecurityGeoUpdate))
 	mux.HandleFunc("GET /keys", app.requireAuth(app.handleKeys))
 	mux.HandleFunc("POST /key/save", app.requireAuth(app.handleKeySave))
 	mux.HandleFunc("POST /key/delete", app.requireAuth(app.handleKeyDelete))

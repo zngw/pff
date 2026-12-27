@@ -47,6 +47,9 @@ func (g *Guard) Check(ip net.IP, ruleTag string) Decision {
 	}
 	addr = addr.Unmap()
 
+	data := g.store.Snapshot()
+	mode := data.GeoMode
+
 	var (
 		geoInfo   GeoInfo
 		geoText   string
@@ -54,7 +57,7 @@ func (g *Guard) Check(ip net.IP, ruleTag string) Decision {
 		geoErr    error
 	)
 
-	for _, r := range g.store.Snapshot().Rules {
+	for _, r := range data.Rules {
 		if !r.HasTag(ruleTag) {
 			continue
 		}
@@ -66,7 +69,11 @@ func (g *Guard) Check(ip net.IP, ruleTag string) Decision {
 		case store.SourceRegion:
 			if !geoLoaded {
 				geoLoaded = true
-				geoInfo, geoErr = g.geo.Lookup(addr.String())
+				if mode == store.GeoModeLocal {
+					geoInfo, geoErr = g.geo.LookupLocal(addr)
+				} else {
+					geoInfo, geoErr = g.geo.Lookup(addr.String())
+				}
 				if geoErr != nil {
 					log.Printf("安全规则「%s」查询 IP %s 归属地失败: %v", r.Name, addr, geoErr)
 				} else {
@@ -128,13 +135,36 @@ func matchRegion(r store.SecurityRule, info GeoInfo) bool {
 		matchField(r.City, info.City)
 }
 
-// matchField 比较区域字段; 规则留空表示该字段不判断
+// matchField 比较区域字段; 规则留空表示该字段不判断.
+// ip2region 返回的省/市带有「省」「市」「自治区」等后缀, 而在线接口通常不带,
+// 比较前统一去掉行政区划与民族后缀, 保证两种查询方式可以使用同一套规则.
 func matchField(want, got string) bool {
-	want = strings.TrimSpace(want)
+	want = normalizeRegionName(want)
 	if want == "" {
 		return true
 	}
-	return strings.EqualFold(want, strings.TrimSpace(got))
+	return strings.EqualFold(want, normalizeRegionName(got))
+}
+
+// normalizeRegionName 去除区域名称中的行政区划与民族后缀, 便于跨数据源比较
+func normalizeRegionName(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	for _, suffix := range []string{"特别行政区", "自治区", "自治州", "自治县", "地区", "省", "市", "盟"} {
+		if strings.HasSuffix(s, suffix) && len([]rune(s)) > len([]rune(suffix)) {
+			s = strings.TrimSuffix(s, suffix)
+			break
+		}
+	}
+	for _, suffix := range []string{"维吾尔", "壮族", "回族", "藏族"} {
+		if strings.HasSuffix(s, suffix) && len([]rune(s)) > len([]rune(suffix)) {
+			s = strings.TrimSuffix(s, suffix)
+			break
+		}
+	}
+	return strings.TrimSpace(s)
 }
 
 // formatGeo 把归属地拼成便于日志阅读的文本

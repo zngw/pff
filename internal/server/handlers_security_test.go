@@ -150,6 +150,75 @@ func TestSecurityRuleEditSave(t *testing.T) {
 	}
 }
 
+// TestSecurityGeoModeSave 归属地查询方式可选网络获取或本地 ip2region, 并持久化
+func TestSecurityGeoModeSave(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.dat")
+	st, err := store.CreateStore(path, "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(filepath.Join(t.TempDir(), "unused.dat"), templateFuncs())
+	app.setStore(st)
+
+	// 默认是在线查询
+	if got := store.NormalizeGeoMode(st.Snapshot().GeoMode); got != store.GeoModeOnline {
+		t.Fatalf("默认查询方式 = %q", got)
+	}
+
+	rec := httptest.NewRecorder()
+	app.handleSecurityGeoSave(rec, securityFormRequest(map[string]string{"geo_mode": store.GeoModeLocal}))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("保存后应重定向, got %d", rec.Code)
+	}
+	if got := st.Snapshot().GeoMode; got != store.GeoModeLocal {
+		t.Fatalf("查询方式未保存, got %q", got)
+	}
+	reloaded, err := store.LoadStore(path, "pw")
+	if err != nil {
+		t.Fatalf("重新加载数据失败: %v", err)
+	}
+	if got := reloaded.Snapshot().GeoMode; got != store.GeoModeLocal {
+		t.Fatalf("查询方式未持久化, got %q", got)
+	}
+
+	// 页面应回显本地判断为选中状态
+	page := httptest.NewRecorder()
+	app.handleSecurity(page, httptest.NewRequest(http.MethodGet, "/security", nil))
+	if !strings.Contains(page.Body.String(), `name="geo_mode" value="local" checked`) {
+		t.Fatal("页面未回显本地判断选中状态")
+	}
+
+	// 非法值不应改变已保存的查询方式
+	bad := httptest.NewRecorder()
+	app.handleSecurityGeoSave(bad, securityFormRequest(map[string]string{"geo_mode": "bad"}))
+	if got := st.Snapshot().GeoMode; got != store.GeoModeLocal {
+		t.Fatalf("非法值不应修改查询方式, got %q", got)
+	}
+}
+
+// TestSecurityGeoUpdateRequiresLocal 未选择本地判断时不允许手动检查更新
+func TestSecurityGeoUpdateRequiresLocal(t *testing.T) {
+	st, err := store.CreateStore(filepath.Join(t.TempDir(), "test.dat"), "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(filepath.Join(t.TempDir(), "unused.dat"), templateFuncs())
+	app.setStore(st)
+
+	rec := httptest.NewRecorder()
+	app.handleSecurityGeoUpdate(rec, securityFormRequest(nil))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("应重定向, got %d", rec.Code)
+	}
+	loc, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(loc.Query().Get("error"), "本地判断") {
+		t.Fatalf("应提示先选择本地判断, location=%q", rec.Header().Get("Location"))
+	}
+}
+
 // TestSecurityRuleSaveAndRender 保存规则后页面应展示, 并写入数据文件
 func TestSecurityRuleSaveAndRender(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.dat")

@@ -2,8 +2,10 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"html/template"
 	"log"
 	"net/http"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/zngw/pff/internal/forward"
+	"github.com/zngw/pff/internal/security"
 	"github.com/zngw/pff/internal/store"
 )
 
@@ -57,12 +60,33 @@ func NewApp(dataPath string, funcs template.FuncMap) *App {
 // setStore 加载/切换数据, 同时重建转发管理器(旧的先全部断开)
 func (a *App) setStore(s *store.Store) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.mgr != nil {
 		a.mgr.StopAll()
 	}
 	a.store = s
 	a.mgr = forward.NewManager(s)
+	a.mu.Unlock()
+
+	// 选择本地 ip2region 时提前加载数据; 数据文件缺失则在后台立即下载
+	if s != nil && store.NormalizeGeoMode(s.Snapshot().GeoMode) == store.GeoModeLocal {
+		if mgr := security.CurrentGeoManager(); mgr != nil {
+			go func() {
+				_ = mgr.Prepare()
+				if !mgr.FilesReady() {
+					_ = mgr.UpdateIfNeeded(context.Background())
+				}
+			}()
+		}
+	}
+}
+
+// geoMode 返回当前数据中选择的归属地查询方式, 未解锁时返回空
+func (a *App) geoMode() string {
+	s := a.currentStore()
+	if s == nil {
+		return ""
+	}
+	return s.Snapshot().GeoMode
 }
 
 func (a *App) currentStore() *store.Store {
@@ -187,6 +211,25 @@ func templateFuncs() template.FuncMap {
 		"version":  func() string { return Version },
 		"repo":     func() string { return githubHome },
 		"releases": func() string { return githubReleases },
+		"size": func(n int64) string {
+			if n < 1024 {
+				return fmt.Sprintf("%d B", n)
+			}
+			units := []string{"KB", "MB", "GB"}
+			v := float64(n)
+			i := -1
+			for v >= 1024 && i < len(units)-1 {
+				v /= 1024
+				i++
+			}
+			return fmt.Sprintf("%.1f %s", v, units[i])
+		},
+		"timeText": func(t time.Time) string {
+			if t.IsZero() {
+				return "从未"
+			}
+			return t.Format("2006-01-02 15:04:05")
+		},
 		"statusText": func(s string) string {
 			switch s {
 			case "connected":

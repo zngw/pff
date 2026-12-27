@@ -78,7 +78,7 @@ func CreateStore(path, password string) (*Store, error) {
 		path:     path,
 		password: password,
 		salt:     salt,
-		Data:     StoreData{Keys: []KeyEntry{}, Forwards: []Forward{}, Rules: []SecurityRule{}},
+		Data:     StoreData{GeoMode: GeoModeOnline, Keys: []KeyEntry{}, Forwards: []Forward{}, Rules: []SecurityRule{}},
 	}
 	if err := s.Save(); err != nil {
 		return nil, err
@@ -319,12 +319,20 @@ func (s *Store) KeyUsageCount(id string) int {
 	return n
 }
 
+// SetGeoMode 设置区域规则的归属地查询方式(仅修改内存, 需调用 Save 持久化)
+func (s *Store) SetGeoMode(mode string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Data.GeoMode = NormalizeGeoMode(mode)
+}
+
 // Snapshot 返回当前数据的副本, 减少锁持有时间
 func (s *Store) Snapshot() StoreData {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return StoreData{
 		Hint:     s.Data.Hint,
+		GeoMode:  s.Data.GeoMode,
 		Keys:     append([]KeyEntry(nil), s.Data.Keys...),
 		Forwards: append([]Forward(nil), s.Data.Forwards...),
 		Rules:    append([]SecurityRule(nil), s.Data.Rules...),

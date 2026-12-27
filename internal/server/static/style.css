@@ -66,6 +66,11 @@ input:focus, select:focus, textarea:focus { outline: 2px solid #bfd3fb; border-c
 textarea { font-family: ui-monospace, Consolas, monospace; font-size: 12px; resize: vertical; }
 
 .form-actions { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; margin-top: 4px; }
+.geo-form { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+.geo-form label.radio { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: 13px; }
+.geo-form input[type="radio"] { margin: 0; }
+.geo-status { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+.geo-status.error-text { color: #b91c1c; }
 button, .btn {
   font: inherit; padding: 7px 14px; border-radius: 6px;
   border: 1px solid var(--border); background: #fff; color: var(--text);

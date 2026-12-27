@@ -53,6 +53,8 @@ type geoResolver struct {
 	mu       sync.Mutex
 	cache    map[string]geoEntry
 	swept    time.Time
+	// local 是本地 ip2region 管理器, 为空时表示未启用本地判断
+	local *GeoManager
 }
 
 func newGeoResolver(endpoint string) *geoResolver {
@@ -62,7 +64,20 @@ func newGeoResolver(endpoint string) *geoResolver {
 		now:      time.Now,
 		cache:    make(map[string]geoEntry),
 		swept:    time.Now(),
+		local:    CurrentGeoManager(),
 	}
+}
+
+// LookupLocal 使用本地 ip2region 数据查询归属地
+func (g *geoResolver) LookupLocal(addr netip.Addr) (GeoInfo, error) {
+	m := g.local
+	if m == nil {
+		m = CurrentGeoManager()
+	}
+	if m == nil {
+		return GeoInfo{}, errors.New("本地 ip2region 未初始化")
+	}
+	return m.Lookup(addr)
 }
 
 // Lookup 查询 IP 归属地. 成功结果一直保留, 7 天无访问后清理;

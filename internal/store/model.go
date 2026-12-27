@@ -146,6 +146,20 @@ const (
 	RateHour   = "hour"
 )
 
+// 区域规则归属地的查询方式
+const (
+	GeoModeOnline = "online" // 通过 https://ip.zengwu.com.cn 在线查询
+	GeoModeLocal  = "local"  // 使用本地 ip2region 数据文件判断
+)
+
+// NormalizeGeoMode 把非法或空值归一为在线查询
+func NormalizeGeoMode(mode string) string {
+	if strings.TrimSpace(mode) == GeoModeLocal {
+		return GeoModeLocal
+	}
+	return GeoModeOnline
+}
+
 // SecurityRule 是一条针对转发端口入站连接的安全规则, 按存储顺序依次匹配
 type SecurityRule struct {
 	ID     string `json:"id"`
@@ -279,7 +293,9 @@ func (r *SecurityRule) Normalize() {
 
 // StoreData 是加密存储到磁盘的完整数据
 type StoreData struct {
-	Hint     string         `json:"hint"`
+	Hint string `json:"hint"`
+	// GeoMode 是区域规则的归属地查询方式: online(默认, 远程接口) / local(本地 ip2region)
+	GeoMode  string         `json:"geo_mode,omitempty"`
 	Keys     []KeyEntry     `json:"keys"`
 	Forwards []Forward      `json:"forwards"`
 	Rules    []SecurityRule `json:"rules"`
@@ -287,6 +303,7 @@ type StoreData struct {
 
 // normalize 把旧版单标签迁移到 Tags, 并清洗空白与重复标签
 func (d *StoreData) normalize() {
+	d.GeoMode = NormalizeGeoMode(d.GeoMode)
 	for i := range d.Forwards {
 		d.Forwards[i].NormalizeTags()
 		d.Forwards[i].NormalizeListen()
