@@ -31,6 +31,7 @@ type App struct {
 	store    *store.Store
 	mgr      *forward.Manager
 	sessions map[string]time.Time
+	guard    *loginGuard
 	tmpls    map[string]*template.Template
 }
 
@@ -42,6 +43,7 @@ func NewApp(dataPath string, funcs template.FuncMap) *App {
 	return &App{
 		dataPath: dataPath,
 		sessions: map[string]time.Time{},
+		guard:    newLoginGuard(),
 		tmpls: map[string]*template.Template{
 			"login":    mk("templates/login.html", "templates/version.html"),
 			"forwards": mk("templates/layout.html", "templates/version.html", "templates/forwards.html"),
