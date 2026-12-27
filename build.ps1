@@ -1,10 +1,10 @@
 ﻿# 交叉编译 pff 并注入版本号: 页面显示的版本与 GitHub 更新检查都依赖它
 #
 # 用法:
-#   .\build.ps1                     # 默认版本 v1.0.0
-#   .\build.ps1 -Version v1.1.0     # 自定义版本
+#   .\build.ps1                     # 默认版本 v1.1.0
+#   .\build.ps1 -Version v1.2.0     # 自定义版本
 param(
-    [string]$Version = "v1.0.0"
+    [string]$Version = "v1.1.0"
 )
 
 $ErrorActionPreference = "Stop"

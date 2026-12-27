@@ -41,14 +41,14 @@ go run ./cmd/pff -addr 127.0.0.1:8080 -data pff.dat -log pff.log
 ## 构建
 
 ```powershell
-.\build.ps1                     # 默认版本 v1.0.0
-.\build.ps1 -Version v1.1.0     # 自定义版本
+.\build.ps1                     # 默认版本 v1.1.0
+.\build.ps1 -Version v1.2.0     # 自定义版本
 ```
 
 输出到 `bin/`：`windows/amd64`、`windows/arm64`、`linux/amd64`、`linux/arm`（GOARM=7）。手动构建时同样需要注入版本号：
 
 ```bash
-go build -buildvcs=false -trimpath -ldflags "-s -w -X main.version=v1.0.0" -o pff ./cmd/pff
+go build -buildvcs=false -trimpath -ldflags "-s -w -X main.version=v1.1.0" -o pff ./cmd/pff
 ```
 
 ## 安装为系统服务
